@@ -1,3 +1,4 @@
 ROUNDS.app/
 .claude/
 .DS_Store
+.playwright-mcp/
