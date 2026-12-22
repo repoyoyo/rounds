@@ -71,13 +71,21 @@ function toGame(e) {
   const sc = Math.min(VW / W, VH / H), p = onScreen(e);
   return { x: (p.x - (VW - W * sc) / 2) / sc, y: (p.y - (VH - H * sc) / 2) / sc };
 }
-// the same column of buttons on both edges, so whichever thumb is not steering can press them
-const PADS = [['SHOOT', 'Space'], ['BLOCK', 'ShiftLeft'], ['JUMP', 'KeyW'], ['SLAM', 'KeyS']];
+// left thumb: a joystick (up jumps, down slams). Right thumb: a big jump button in the corner, the rest around it.
+// Each: name, key, radius, and where its centre is compared with the jump button's.
+const PADS = [['JUMP', 'KeyW', 47, 0, 0], ['SHOOT', 'Space', 37, -96, 10], ['BLOCK', 'ShiftLeft', 35, 10, -93], ['SLAM', 'KeyS', 31, -75, -77]];
 function pads() {
-  const r = Math.min(32, VH * .085), n = players[0] && players[0].s.slam ? 4 : 3, out = [];
-  for (const side of [0, 1]) for (let k = 0; k < n; k++) out.push({ s: PADS[k][0], key: PADS[k][1], r, x: side ? VW - r - Math.max(10, inset.r) : r + Math.max(10, inset.l), y: VH - r - Math.max(14, inset.b) - k * (r * 2 + 10) });
-  return out;
+  const n = players[0] && players[0].s.slam ? 4 : 3, z = clamp(VH / 390, .8, 1.25), x = VW - 47 * z - Math.max(12, inset.r), y = VH - 47 * z - Math.max(14, inset.b);
+  return PADS.slice(0, n).map(([s, key, r, dx, dy]) => ({ s, key, r: r * z, x: x + dx * z, y: y + dy * z }));
 }
+// the button under a finger: the closest one, with a little room around it
+function padAt(p) {
+  let best = null, gap = 10;
+  for (const q of pads()) { const d = Math.hypot(p.x - q.x, p.y - q.y) - q.r; if (d < gap) { gap = d; best = q; } }
+  return best;
+}
+// where the joystick waits; it jumps to wherever the thumb lands on the left half of the screen
+function stickHome() { const r = Math.min(52, VH * .135); return { r, x: Math.max(14, inset.l) + r, y: VH - r - Math.max(24, inset.b) }; }
 // phones with a notch, when the game runs full screen
 let inset = { l: 0, r: 0, t: 0, b: 0 };
 function readInsets() {
@@ -87,9 +95,14 @@ function readInsets() {
 const pausePad = () => ({ x: VW / 2, y: 24 + inset.t, r: 17 });
 const fingers = new Map(); // finger id -> what it is doing
 function pressFingers() {
-  const now = new Set(); let side = '';
-  for (const f of fingers.values()) { if (f.key) now.add(f.key); else { side = f.x < VW / 2 ? 'KeyA' : 'KeyD'; if (f.up) now.add('KeyW'); } }
-  if (side) now.add(side); // the newest finger decides the direction
+  const now = new Set();
+  for (const f of fingers.values()) {
+    if (!f.stick) { now.add(f.key); continue; }
+    const r = stickHome().r, dx = (f.x - f.ox) / r, dy = (f.y - f.oy) / r;
+    if (Math.abs(dx) > .22) now.add(dx < 0 ? 'KeyA' : 'KeyD');
+    f.up = dy < (f.up ? -.3 : -.5); if (f.up) now.add('KeyW'); // easier to hold than to start, so it does not flicker
+    f.dn = dy > (f.dn ? .4 : .62) && dy > Math.abs(dx); if (f.dn) now.add('KeyS');
+  }
   for (const k of ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'Space', 'ShiftLeft']) {
     if (now.has(k)) { if (!down.has(k)) { down.add(k); pressed.add(k); } } else down.delete(k);
   }
@@ -104,12 +117,16 @@ function onTouch(e) {
       const near = q => Math.hypot(p.x - q.x, p.y - q.y) < q.r + 9;
       if (fighting() && !paused && near(pausePad())) { paused = true; fingers.clear(); continue; }
       if (!inFight()) { click = mouse = toGame(t); continue; }
-      const b = pads().find(near); fingers.set(t.identifier, { key: b && b.key, x: p.x, low: p.y, high: p.y, up: false });
+      const b = padAt(p);
+      if (b) fingers.set(t.identifier, { key: b.key });
+      else if (p.x < VW / 2 && ![...fingers.values()].some(f => f.stick)) {
+        const h = stickHome(), m = h.r * .8; fingers.set(t.identifier, { stick: true, ox: clamp(p.x, m, VW), oy: clamp(p.y, m, VH - m), x: p.x, y: p.y });
+      }
     } else if (e.type === 'touchmove') {
-      const f = fingers.get(t.identifier); if (!f || f.key) continue;
-      f.x = p.x; // flicking the steering thumb upwards jumps too
-      if (f.up) { f.high = Math.min(f.high, p.y); if (p.y > f.high + 10) { f.up = false; f.low = p.y; } }
-      else { f.low = Math.max(f.low, p.y); if (p.y < f.low - 26) { f.up = true; f.high = p.y; } }
+      const f = fingers.get(t.identifier); if (!f) continue;
+      if (!f.stick) { const b = padAt(p); if (b) f.key = b.key; continue; } // slide from one button to the next
+      f.x = p.x; f.y = p.y; // the base is dragged along by a thumb that goes too far, so turning back is instant
+      const r = stickHome().r, dx = f.x - f.ox, dy = f.y - f.oy, d = Math.hypot(dx, dy); if (d > r) { f.ox += dx * (1 - r / d); f.oy += dy * (1 - r / d); }
     } else fingers.delete(t.identifier);
   }
   if (!inFight()) fingers.clear();
@@ -1454,8 +1471,8 @@ function drawLevel() {
   txt(LEVELS[levelSel].d, 640, 452, 22, '#dbe0ec', 'center', 600);
   choice('BACK', BACK_BTN, false);
   if (touch) {
-    txt('Hold the left or right side of the screen to move.', 640, 612, 24, '#dbe0ec', 'center', 600);
-    txt('Shoot, block and jump with the buttons. Your gun aims itself.', 640, 656, 24, '#dbe0ec', 'center', 600);
+    txt('Move with the joystick. Push it up to jump.', 640, 612, 24, '#dbe0ec', 'center', 600);
+    txt('The big arrow jumps too. Shoot and block are next to it. Your gun aims itself.', 640, 656, 24, '#dbe0ec', 'center', 600);
   } else txt('A D  to move,  W  to jump,  Space  to shoot,  Shift  to block', 640, 615, 18, '#aab2c6', 'center', 600);
 }
 // each character gets a side of the first screen to itself, standing in its own pool of light
@@ -1549,7 +1566,7 @@ function draw() {
     if (state === 'ready') { const z = 1 + Math.max(0, .25 - stateT) * 3; cx.save(); cx.translate(640, 160); cx.scale(z, z); txt(stateT < .6 ? 'READY' : 'FIGHT!', 0, 0, 84, '#ffffff'); cx.restore(); }
     if (state === 'ready' && firstTouchFight()) for (const d of [-1, 1]) {
       const x = 640 + d * 330; cx.fillStyle = 'rgba(10,14,24,.75)'; rr(x - 215, 300, 430, 118, 18); cx.fill();
-      txt('Hold this side', x, 337, 34, LIGHT[0]); txt(d < 0 ? 'to go left' : 'to go right', x, 383, 30, '#fff');
+      txt(d < 0 ? 'Left thumb' : 'Right thumb', x, 337, 34, LIGHT[0]); txt(d < 0 ? 'Move, push up to jump' : 'Jump, shoot, block', x, 383, 27, '#fff', 'center', 700, 405);
     }
     if (state === 'play' && stateT > HEAL_TIME && stateT < HEAL_TIME + 2.5) txt('NO MORE HEALING!', 640, 160, 56, '#ffffff');
     if (state === 'point') drawScore();
@@ -1573,10 +1590,20 @@ function drawPads() {
   const k = cv.width / VW, me = players[0]; cx.setTransform(k, 0, 0, k, 0, 0); cx.textAlign = 'center'; cx.textBaseline = 'middle';
   if (state !== 'over') for (const b of pads()) {
     const on = down.has(b.key), wait = b.s === 'BLOCK' ? me.blockCd / me.s.blockCd : b.s === 'SHOOT' && me.reload > 0 ? me.reload / me.s.reload : b.s === 'SLAM' ? me.slamCd / 1.6 : 0;
-    cx.globalAlpha = on ? .95 : .62; cx.fillStyle = on ? COL[0] : '#1b2133'; circle(b.x, b.y, b.r); cx.fill();
+    cx.globalAlpha = on ? .8 : .38; cx.fillStyle = on ? COL[0] : '#1b2133'; circle(b.x, b.y, b.r); cx.fill(); cx.globalAlpha = on ? 1 : .7;
     cx.lineWidth = 2.5; cx.strokeStyle = wait > 0 ? '#59627f' : LIGHT[0]; circle(b.x, b.y, b.r); cx.stroke();
     if (wait > 0) { cx.strokeStyle = '#fff'; cx.beginPath(); cx.arc(b.x, b.y, b.r, -1.571, -1.571 + 6.283 * (1 - wait)); cx.stroke(); }
-    cx.globalAlpha = 1; cx.font = `800 ${b.r * .4}px ${FONT}`; cx.fillStyle = on ? '#10131c' : '#fff'; cx.fillText(b.s, b.x, b.y + 1);
+    cx.globalAlpha = 1; cx.font = `800 ${b.r * .4}px ${FONT}`; cx.fillStyle = on ? '#10131c' : '#fff'; 
+    if (b.s !== 'JUMP') { cx.fillText(b.s, b.x, b.y + 1); continue; }
+    const u = b.r * .42; cx.lineWidth = b.r * .17; cx.lineCap = cx.lineJoin = 'round'; cx.strokeStyle = cx.fillStyle; // a big arrow
+    cx.beginPath(); cx.moveTo(b.x, b.y + u); cx.lineTo(b.x, b.y - u); cx.moveTo(b.x - u * .8, b.y - u * .2); cx.lineTo(b.x, b.y - u); cx.lineTo(b.x + u * .8, b.y - u * .2); cx.stroke();
+  }
+  if (state !== 'over') { // joystick
+    const h = stickHome(), f = [...fingers.values()].find(f => f.stick), bx = f ? f.ox : h.x, by = f ? f.oy : h.y, kx = f ? f.x : bx, ky = f ? f.y : by;
+    cx.globalAlpha = .22; cx.fillStyle = '#1b2133'; circle(bx, by, h.r); cx.fill(); cx.globalAlpha = f ? .75 : .6; cx.lineWidth = 3; cx.strokeStyle = LIGHT[0]; circle(bx, by, h.r); cx.stroke();
+    cx.fillStyle = LIGHT[0]; cx.globalAlpha = .8;
+    for (const [ux, uy] of [[-1, 0], [1, 0], [0, -1]]) { const X = bx + ux * h.r * .78, Y = by + uy * h.r * .78, w = 6; cx.beginPath(); cx.moveTo(X + ux * w, Y + uy * w); cx.lineTo(X - uy * w - ux * 3, Y + ux * w - uy * 3); cx.lineTo(X + uy * w - ux * 3, Y - ux * w - uy * 3); cx.fill(); }
+    cx.globalAlpha = .42; cx.fillStyle = COL[0]; circle(kx, ky, h.r * .44); cx.fill(); cx.globalAlpha = .8; cx.lineWidth = 2; cx.strokeStyle = 'rgba(255,255,255,.6)'; circle(kx, ky, h.r * .44); cx.stroke(); cx.globalAlpha = 1;
   }
   const q = pausePad(); cx.globalAlpha = .6; cx.fillStyle = '#1b2133'; circle(q.x, q.y, q.r); cx.fill(); cx.fillStyle = '#fff'; cx.fillRect(q.x - 6, q.y - 7, 4, 14); cx.fillRect(q.x + 2, q.y - 7, 4, 14); cx.globalAlpha = 1;
 }
