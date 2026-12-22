@@ -1,0 +1,49 @@
+<!-- Shown over the game when it is opened in a phone's browser instead of from the home screen. -->
+<style>
+  #get{position:fixed;inset:0;z-index:5;display:none;overflow:auto;background:radial-gradient(circle at 15% 30%,#ff8a2b55,transparent 45%),radial-gradient(circle at 85% 70%,#35a0ff55,transparent 45%),#10131e;color:#fff;font:600 17px/1.45 "Avenir Next",Roboto,system-ui,sans-serif;touch-action:auto}
+  #get.on{display:grid}
+  #get>div{margin:auto;width:min(420px,100%);box-sizing:border-box;padding:28px 24px;text-align:center}
+  #get img{width:104px;height:104px;border-radius:24px;box-shadow:0 10px 40px #0009}
+  #get h1{font-size:34px;line-height:1.1;margin:16px 0 4px;font-weight:900;letter-spacing:.02em}
+  #get p{margin:0 0 18px;color:#c4cada}
+  #get ol{list-style:none;counter-reset:n;margin:0 0 20px;padding:0;text-align:left}
+  #get li{counter-increment:n;display:flex;gap:14px;align-items:center;background:#1b2133;border-radius:14px;padding:13px 14px;margin-top:8px}
+  #get li::before{content:counter(n);flex:none;width:30px;height:30px;border-radius:50%;background:#ff8a2b;color:#10131c;font-weight:900;display:grid;place-items:center}
+  #get svg{width:20px;height:20px;vertical-align:-4px}
+  #get button{display:block;width:100%;min-height:54px;border:0;border-radius:16px;font:900 19px/1 inherit;font-family:inherit;margin-top:10px}
+  #add{background:#fff;color:#10131c} #skip{background:none;color:#c4cada;font-size:16px!important;font-weight:600!important}
+  #get [hidden]{display:none!important}
+</style>
+<div id="get"><div>
+  <img src="icon-512.png" alt=""><h1>Get ROUNDS</h1><p>Put it on your home screen. It opens full screen and works without internet.</p>
+  <ol id="iphone" hidden>
+    <li><span>Tap Share <svg viewBox="0 0 24 24" fill="none" stroke="#35a0ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> in Safari. If you can't see it, tap ••• first.</span></li>
+    <li><span>Scroll down and tap <b>Add to Home Screen</b></span></li>
+    <li><span>Tap <b>Add</b>, then open ROUNDS from your home screen</span></li>
+  </ol>
+  <button id="add" hidden>Install ROUNDS</button>
+  <ol id="android" hidden>
+    <li><span>Tap the browser menu <b>⋮</b></span></li>
+    <li><span>Tap <b>Install app</b> or <b>Add to Home screen</b></span></li>
+    <li><span>Open ROUNDS from your home screen</span></li>
+  </ol>
+  <p id="done" hidden>Installed! Open ROUNDS from your home screen.</p>
+  <button id="skip">Play here instead</button>
+</div></div>
+<script>
+{
+  const $ = id => document.getElementById(id), standalone = navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(navigator.userAgent);
+  const page = $('get'), hide = () => { page.classList.remove('on'); };
+  // the game listens for touches everywhere; keep it from swallowing taps and scrolling on this page
+  for (const k of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'mousedown', 'mousemove', 'keydown']) page.addEventListener(k, e => e.stopPropagation());
+  if (!standalone && (ios || android)) { page.classList.add('on'); $(ios ? 'iphone' : 'android').hidden = false; }
+  let offer = null;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; if (android) { $('add').hidden = false; $('android').hidden = true; } });
+  $('add').onclick = async () => { if (!offer) return; offer.prompt(); await offer.userChoice; offer = null; $('add').hidden = true; if (!installed) $('android').hidden = false; };
+  let installed = false;
+  addEventListener('appinstalled', () => { installed = true; $('done').hidden = false; $('add').hidden = $('android').hidden = true; });
+  $('skip').onclick = hide;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+}
+</script>
