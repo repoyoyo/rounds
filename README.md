@@ -8,6 +8,12 @@ A fan-made platform shooter duel, inspired by [ROUNDS](https://landfall.se/round
 - `docs/` is the phone app that the address above serves. `./phone.sh` builds it from `game.html` and `phone/`.
 - `./build.sh` builds the Mac app, `ROUNDS.app` (run it before `phone.sh`, which takes the icon from it).
 
+## Settings and the shop
+
+SETTINGS on the first screen changes the keys of both players, sound, screen shake and how finely the picture is drawn.
+SHOP sells hats, skins, bullet trails and knock-out effects for Wobbles, which are earned by playing. They only change looks.
+Keys, Wobbles and everything bought are kept on the device (`localStorage`), not in an account.
+
 ## Online rooms
 
 One person hosts and gets a 6-letter code; up to 3 others join with it. Everybody waits on the ship, where the outfit and
