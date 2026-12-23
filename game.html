@@ -1532,21 +1532,25 @@ function drawFace(p, r) {
 const uiScale = () => Math.max(1, cam.w / W) ** .75;
 /* The camera shows everybody who is still in the fight and gets as close as that allows. Characters are also drawn BIG
    times the size they collide with, standing on the same spot. */
-const BIG = 1.35; let cam = { x: 0, y: 0, w: W }, camAt = 0;
+const BIG = 1.35; let cam = { x: 0, y: 0, w: W }, camAt = 0, glide = null;
+// moves o.x towards a target like something heavy: it speeds up and slows down gently and never overshoots; `time` is about how long it takes
+function ease(o, to, time, dt) { const w = 2 / time, q = w * dt, e = 1 / (1 + q + .48 * q * q + .235 * q * q * q), d = o.x - to, t = (o.v + w * d) * dt; o.v = (o.v - w * t) * e; o.x = to + (d + t) * e; }
 function moveCam() {
   const now = performance.now(), dt = Math.min(.05, (now - camAt) / 1000), on = players.filter(p => !p.dead); camAt = now;
-  if ((state === 'ready' && stateT < .45) || !(cam.w <= map.w)) { cam = { x: 0, y: 0, w: map.w }; return; } // the whole map first
-  if (!on.length) return;
-  const X = on.map(p => p.x), Y = on.map(p => p.y), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.max(0, Math.min(...Y)), y1 = Math.min(map.h, Math.max(...Y));
-  const w = clamp(Math.max(x1 - x0 + 440, (y1 - y0 + 330) * W / H), Math.min(map.w, 940), map.w), k = 1 - Math.exp(-dt * (w > cam.w ? 6 : 1.8)), cx0 = cam.x + cam.w / 2, cy0 = cam.y + cam.w * H / W / 2, m = 1 - Math.exp(-dt * 5);
-  const cw = cam.w + (w - cam.w) * k, ch = cw * H / W, mx = cx0 + ((x0 + x1) / 2 - cx0) * m, my = cy0 + ((y0 + y1) / 2 - 25 - cy0) * m;
-  cam = { w: cw, x: clamp(mx - cw / 2, 0, map.w - cw), y: clamp(my - ch / 2, 0, map.h - ch) };
+  if ((state === 'ready' && stateT < .45) || !glide || glide.map !== map) glide = { map, w: { x: map.w, v: 0 }, x: { x: map.w / 2, v: 0 }, y: { x: map.h / 2, v: 0 } }; // the whole map first
+  else if (on.length && dt > 0) {
+    const X = on.flatMap(p => [p.x, clamp(p.x + p.vx * .3, 0, map.w)]), Y = on.map(p => clamp(p.y, 0, map.h)), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y);
+    const w = clamp(Math.max(x1 - x0 + 720, (y1 - y0 + 480) * W / H), Math.min(map.w, 1300), map.w), slowly = state === 'point' ? 1.8 : 1;
+    ease(glide.w, w, (w > glide.w.x ? .7 : 1.5) * slowly, dt); const hw = glide.w.x / 2, hh = hw * H / W, mid = (v, h, max) => clamp(v, Math.min(h, max / 2), Math.max(max - h, max / 2));
+    ease(glide.x, mid((x0 + x1) / 2, hw, map.w), .7 * slowly, dt); ease(glide.y, mid((y0 + y1) / 2 - 25, hh, map.h), .9 * slowly, dt);
+  }
+  if (on.length) { // whatever happens, nobody leaves the picture
+    const lo = clamp(Math.min(...on.map(p => p.x)), 0, map.w) - 70, hi = clamp(Math.max(...on.map(p => p.x)), 0, map.w) + 70; glide.w.x = Math.max(glide.w.x, Math.min(map.w, hi - lo));
+    const h = glide.w.x / 2; if (glide.x.x - h > lo) glide.x.x = lo + h; else if (glide.x.x + h < hi) glide.x.x = hi - h;
+  }
+  const cw = Math.min(map.w, glide.w.x), ch = cw * H / W; cam = { w: cw, x: clamp(glide.x.x - cw / 2, 0, map.w - cw), y: clamp(glide.y.x - ch / 2, 0, map.h - ch) };
 }
-function drawFighter(p) { const y = p.y + p.s.r; cx.save(); cx.translate(p.x, y); cx.scale(BIG, BIG); cx.translate(-p.x, -y); drawPlayer(p); cx.restore();
-  if (p.dead || !(room ? p.i === room.me : true) || !Number.isFinite(stickAim(p.i))) return; // where a shot would go
-  const c = Math.cos(p.aim), q = Math.sin(p.aim), v = p.s.bspeed, d = p.s.r + 14; cx.fillStyle = LIGHT[p.i];
-  for (let k = 2; k < 13; k++) { const t = k * 46 / v; cx.globalAlpha = .75 * (1 - k / 13); circle(p.x + c * (d + v * t), p.y + q * (d + v * t) + p.s.bgrav * t * t / 2, 3.6 * uiScale()); cx.fill(); } cx.globalAlpha = 1;
-}
+function drawFighter(p) { const y = p.y + p.s.r; cx.save(); cx.translate(p.x, y); cx.scale(BIG, BIG); cx.translate(-p.x, -y); drawPlayer(p); cx.restore(); }
 // a bendy limb of fixed length: the closer its ends are, the more it bows out towards `side`
 function limb(x0, y0, x1, y1, len, side, width, wx = 0, wy = 0) {
   const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy) || 1, bow = Math.min(len * .5, Math.sqrt(Math.max(0, len * len - d * d)) * .6) * side;
