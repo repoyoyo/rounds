@@ -497,7 +497,7 @@ function foeOf(i, x, y) {
 
 /* ---------- effects ---------- */
 let fxBy = -1; // whose own move is causing effects right now; that person's device shows those by itself, at once
-const fx = (...e) => { if (room && room.host && fighting()) for (const m of room.members) if (m.link && m.fx.length < 90) m.fx.push([fxBy, ...e]); };
+const fx = (...e) => { if (room && room.host && !quietFx && fighting()) for (const m of room.members) if (m.link && m.fx.length < 90) m.fx.push([fxBy, ...e]); };
 const R0 = Math.round;
 function burst(x, y, col, n, sp, size = 5, life = .6) {
   fx('b', R0(x), R0(y), col, n, sp, size, life);
@@ -574,13 +574,21 @@ function block(p) {
     for (const o of foes(p.i)) { const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1; if (d < 260 && o.blockT <= 0) hurt(o, p.s.blockNova, dx / d * 900, dy / d * 700 - 250); }
   }
 }
+// what a slam looks and sounds like; guests are told about it in one piece
+let quietFx = false;
+function wave(p, x, y) {
+  if (room && room.host) tellAll({ t: 'w', e: room.epoch, i: p.i, x: R0(x), y: R0(y) }); // not with the snapshots, because those may get lost
+  quietFx = true; const s = p.s; p.waveT = T;
+  ring(x, y, s.slamR, '#fff'); ring(x, y, s.slamR * .7, COL[p.i]); shake = Math.max(shake, 12); sfx.boom();
+  for (let k = 0; k < 44; k++) { // dust thrown out along the ground
+    const d = k % 2 ? 1 : -1; parts.push({ x: x + d * s.r * .5, y: y - 3, vx: d * rand(150, 950), vy: -rand(20, 330), r: rand(3, 8), life: rand(.25, .7), max: .7, col: k % 3 ? LIGHT[p.i] : '#cfd6e6' });
+  }
+  quietFx = false;
+}
 // landing after a slam: a shockwave that is stronger up close and after a longer drop
 function slamHit(p) {
   const s = p.s, y = p.y + s.r, drop = clamp(.5 + (p.y - p.slam) / 500, .5, 1); p.slam = null; p.slamCd = 1.6; p.squash = .35;
-  ring(p.x, y, s.slamR, '#fff'); ring(p.x, y, s.slamR * .7, COL[p.i]); shake = Math.max(shake, 12); sfx.boom();
-  for (let k = 0; k < 44; k++) { // dust thrown out along the ground
-    const d = k % 2 ? 1 : -1; parts.push({ x: p.x + d * s.r * .5, y: y - 3, vx: d * rand(150, 950), vy: -rand(20, 330), r: rand(3, 8), life: rand(.25, .7), max: .7, col: k % 3 ? LIGHT[p.i] : '#cfd6e6' });
-  }
+  wave(p, p.x, y);
   for (const o of foes(p.i)) { const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1; if (d < s.slamR + o.s.r && o.blockT <= 0) hurt(o, s.slam * drop * (1 - .5 * d / (s.slamR + o.s.r)), Math.sign(dx || 1) * 620, -480); }
 }
 // flattest angle that lands a shot on the opponent's current position, allowing for bullet drop
@@ -675,7 +683,7 @@ function stepPlayer(p, ctl) {
       else ok = false;
       if (ok) { p.slam = null; p.ground = p.wallT = 0; p.squash = -.25; burst(p.x, p.y + s.r, '#cfd6e6', 6, 150, 4, .3); sfx.jump(); }
     }
-    if (s.slam && tapped(p.i, 'slam') && p.ground <= 0 && p.slam === null && p.slamCd <= 0) { p.slam = p.y; p.vy = Math.max(p.vy, 700); ring(p.x, p.y, 44, LIGHT[p.i]); tone(700, 120, .22, 'sawtooth', .07); }
+    if (s.slam && tapped(p.i, 'slam') && p.ground <= 0 && p.slam === null && p.slamCd <= 0) { p.slam = p.y; p.slamT = T; p.vy = Math.max(p.vy, 700); ring(p.x, p.y, 44, LIGHT[p.i]); tone(700, 120, .22, 'sawtooth', .07); }
     if (tapped(p.i, 'block')) block(p);
     if (held(p.i, 'fire')) { if (p.reload > 0 && tapped(p.i, 'fire')) sfx.empty(); shoot(p); }
   }
@@ -1938,6 +1946,7 @@ function guestHears(l, m) {
   } else if (!room) return;
   else if (m.t === 'pos') { m.p.forEach(q => { const o = room.members.find(o => o.id === q[0]); if (o && o !== room.members[room.me]) { o.tx = num(q[1]); o.ty = num(q[2]); o.f = q[3]; } }); }
   else if (m.t === 'chat') hearChat(m);
+  else if (m.t === 'w') { const p = players[m.i]; if (p && m.e === room.epoch && !(p.i === room.me && T - p.waveT < 1.2)) wave(p, num(m.x), num(m.y)); } // its own was already shown
   else if (m.t === 'g') hearMatch(m);
   else if (m.t === 's') hearSnap(m);
 }
@@ -1964,7 +1973,9 @@ function hearSnap(m) {
     if (!mine) { [p.ammo, p.reload, p.blockT, p.blockCd, p.air] = [q[6], q[7], q[8], q[9], q[14]]; p.slamCd = q[15]; p.recoil = Math.max(p.recoil, q[16]); p.slam = q[10] & 8 ? (p.slam ?? p.y) : null; return; }
     if (dead) return;
     if (m.a >= sync.acts) { // the host has seen the last button press, so its word goes
-      p.ammo = q[6]; p.reload = q[7]; p.blockT = q[8]; p.blockCd = q[9]; if (!!(q[10] & 8) !== (p.slam !== null)) p.slam = q[10] & 8 ? p.y : null; p.slamCd = q[15]; p.air = q[14];
+      p.ammo = q[6]; p.reload = q[7]; p.blockT = q[8]; p.blockCd = q[9]; 
+      // its own slam is left alone: news from the host is always a little old, and would stop it halfway or start it twice
+      if (!(T - p.slamT < 1.5)) { p.slam = q[10] & 8 ? p.slam ?? p.y : null; p.slamCd = q[15]; } p.air = q[14];
     }
     // compare with where this device had its own player at that same moment, and take over the difference
     const at = sync.at.get(m.a), k = at === undefined ? -1 : at + m.u - 1, w = sync.log.find(o => o.k === k); if (!w) return;
