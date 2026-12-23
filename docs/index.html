@@ -1781,6 +1781,7 @@ function drawArms(w, { bx, by, up, a }) {
   }
   cx.restore();
 }
+const greyed = (c, k = .7) => '#' + rgbOf(c).map(v => Math.round(v + (128 - v) * k).toString(16).padStart(2, '0')).join('');
 function drawPick() {
   const w = picks[0]; if (w === undefined) return;
   if (bots[w]) return drawWaiting(w);
@@ -1791,7 +1792,10 @@ function drawPick() {
   const pose = drawChooser(w);
   drawCard(sel, w, intro); drawArms(w, pose); cx.restore();
   const mine = !room || w === room.me;
-  txt(!mine ? `${NAME[w]} IS PICKING` : bots[1] || room ? 'PICK A CARD' : `${NAME[w]}, PICK A CARD`, 640, 38, 44, LIGHT[w]);
+  if (!mine) {
+    cx.fillStyle = `rgba(104,109,122,${picked < 0 ? .55 : .25})`; cx.fillRect(-W, -H, W * 3, H * 3); // it clears up when the card is taken
+    const s = `${room.members[w].name} ${picked < 0 ? 'is picking...' : `took ${CARDS[hand[picked]].n}`}`; cx.fillStyle = 'rgba(12,15,24,.78)'; rr(290, 8, 700, 66, 18); cx.fill(); txt(s, 640, 43, 42, LIGHT[w], 'center', 900, 660);
+  } else txt(bots[1] || room ? 'PICK A CARD' : `${NAME[w]}, PICK A CARD`, 640, 38, 44, LIGHT[w]);
   if (room && picked < 0 && stateT > PICK_TIME - 10) txt(Math.max(0, Math.ceil(PICK_TIME - stateT)), 1200, 640, 60, '#fff');
   if (picked < 0) choice(firstPick() ? 'BACK' : 'MENU', PICK_BACK, inside(mouse, PICK_BACK) && !touch);
   if (touch) { // the cards are small on a phone, so the one being pointed at is spelled out
@@ -2187,7 +2191,7 @@ function hostHears(l, m) {
     if (whole(m.ch, CHARS.length)) q.ch = m.ch; if (whole(m.hat, HATS.length)) q.hat = m.hat;
     if (whole(m.paint, PAINTS.length) && !room.members.some(o => o !== q && o.paint === m.paint)) q.paint = m.paint;
     if (room.st === 'lobby') pushRoom();
-  } else if (m.t === 'mv') { q.tx = clamp(num(m.x), FLOOR[0], FLOOR[1]); q.ty = clamp(num(m.y), FLOOR[2], FLOOR[3]); q.f = m.d < 0 ? -1 : 1; }
+  } else if (m.t === 'mv') { q.tx = clamp(num(m.x), FLOOR[0], FLOOR[1]); q.ty = clamp(num(m.y), FLOOR[2], FLOOR[3]); q.f = m.d < 0 ? -1 : 1; q.busy = whole(m.b, 3) ? m.b : 0; }
   else if (m.t === 'chat') { const s = String(m.text).trim().slice(0, 100), now = performance.now(); if (s && now - (q.said || -1e4) > 300) { q.said = now; note(s, q); } }
   else if (m.t === 'in') {
     const n = q.in; if (!(m.s > n.seq) || !Array.isArray(m.c)) return; n.seq = m.s; n.steps = 0; n.aim = Number.isFinite(m.a) ? m.a : undefined;
@@ -2293,12 +2297,12 @@ function guestHears(l, m) {
   if (m.t === 'room') {
     const r = room || joining; if (!r || r.host || !(m.rev > r.rev)) return; const meAt = m.m.findIndex(q => q.id === net.id); if (meAt < 0) return;
     const old = r.members; r.rev = m.rev; r.count = m.count; r.me = meAt;
-    r.members = m.m.slice(0, MAX).map((q, i) => { const was = old.find(o => o.id === q.id), n = newMember(q.id, q.name, { ...q, paint: whole(q.paint, PAINTS.length) ? q.paint : 0 }, i); n.gone = !!q.gone; if (was) for (const k of ['x', 'y', 'tx', 'ty', 'f', 'say', 'sayT', 'd']) n[k] = was[k]; else { n.x = n.tx = num(q.x); n.y = n.ty = num(q.y); } return n; });
+    r.members = m.m.slice(0, MAX).map((q, i) => { const was = old.find(o => o.id === q.id), n = newMember(q.id, q.name, { ...q, paint: whole(q.paint, PAINTS.length) ? q.paint : 0 }, i); n.gone = !!q.gone; if (was) for (const k of ['x', 'y', 'tx', 'ty', 'f', 'say', 'sayT', 'd', 'busy']) n[k] = was[k]; else { n.x = n.tx = num(q.x); n.y = n.ty = num(q.y); } return n; });
     const first = !room, back = r.st === 'match' && m.st === 'lobby'; r.st = m.st; room = r; joining = null; netMsg = ''; dress();
     if (back) { const s = seat(meAt); Object.assign(r.members[meAt], s); } if (first || back) enterLobby();
     if (m.st === 'match') { r.panel = null; openChat(false); }
   } else if (!room) return;
-  else if (m.t === 'pos') { m.p.forEach(q => { const o = room.members.find(o => o.id === q[0]); if (o && o !== room.members[room.me]) { o.tx = num(q[1]); o.ty = num(q[2]); o.f = q[3]; } }); }
+  else if (m.t === 'pos') { m.p.forEach(q => { const o = room.members.find(o => o.id === q[0]); if (o && o !== room.members[room.me]) { o.tx = num(q[1]); o.ty = num(q[2]); o.f = q[3]; o.busy = whole(q[4], 3) ? q[4] : 0; } }); }
   else if (m.t === 'chat') hearChat(m);
   else if (m.t === 'po') { const q = performance.now() - m.c; if (q >= 0 && q < 5000) room.ping = room.ping ? room.ping * .6 + q * .4 : q; }
   else if (m.t === 'w') { const p = players[m.i]; if (p && m.e === room.epoch && !(p.i === room.me && T - p.waveT < 1.2)) wave(p, num(m.x), num(m.y)); } // its own was already shown
@@ -2385,6 +2389,7 @@ function stepGuest() {
   stepFx(DT);
 }
 // every step while in a room, on every device
+const busyAt = panel => panel === 'outfit' ? 1 : panel ? 2 : 0;
 function stepNet() {
   const r = room; r.t += DT; r.pulse = (r.pulse || 0) + DT;
   for (const l of net.links.values()) if ((l.quiet += DT) > 15) { if (!r.host) return leaveRoom('Lost the connection to the host'); const i = r.members.findIndex(m => m.link === l); if (i > 0) dropMember(i, 'lost connection'); else net.links.delete(l.id); }
@@ -2394,8 +2399,8 @@ function stepNet() {
   const m = r.members[r.me], l = net.links.get('h'), gap = r.host ? r.members.some(q => q.link && !q.link.ok) ? .12 : .06 : l && l.ok ? .06 : .12;
   if ((r.moved = (r.moved || 0) + DT) > gap) {
     r.moved = 0;
-    const p = r.host ? r.members.map(q => [q.id, R0(q.tx), R0(q.ty), q.f]) : [R0(m.x), R0(m.y), m.f], key = String(p); // only when somebody has moved, and once in a while
-    if (key !== r.last || (r.again = (r.again || 0) + gap) > 1) { r.last = key; r.again = 0; if (r.host) tellAll({ t: 'pos', p }, true); else tellHost({ t: 'mv', x: p[0], y: p[1], d: p[2] }, true); }
+    const p = r.host ? r.members.map(q => [q.id, R0(q.tx), R0(q.ty), q.f, q === m ? busyAt(r.panel) : q.busy || 0]) : [R0(m.x), R0(m.y), m.f, busyAt(r.panel)], key = String(p); // only when somebody has moved, and once in a while
+    if (key !== r.last || (r.again = (r.again || 0) + gap) > 1) { r.last = key; r.again = 0; if (r.host) tellAll({ t: 'pos', p }, true); else tellHost({ t: 'mv', x: p[0], y: p[1], d: p[2], b: p[3] }, true); }
   }
 }
 
@@ -2596,10 +2601,11 @@ function drawLobby(sc) {
   const lay = scenes.ship || layerOf('ship', Math.min(2, sc), W, H, paintShip); cx.drawImage(lay, 0, 0, W, H);
   const all = [...CRATES.map(c => [c.y, () => drawCrate(c, !r.panel && c.k === near)]), ...r.members.filter(m => m.d).map((m, i) => [m.y, () => {
     const p = m.d, y = m.y - p.s.r * z; cx.fillStyle = 'rgba(5,7,16,.4)'; cx.beginPath(); cx.ellipse(m.x - 5, m.y + 1, 29, 8, 0, 0, 6.2832); cx.fill();
-    cx.save(); cx.translate(m.x, y); cx.scale(z, z); cx.translate(-p.x, 0); drawPlayer(p); cx.restore();
+    cx.save(); cx.translate(m.x, y); cx.scale(z, z); cx.translate(-p.x, 0);
+    const was = [COL[i], LIGHT[i], DARK[i]]; if (m.busy && m !== me) { [COL[i], LIGHT[i], DARK[i]] = was.map(c => greyed(c)); } drawPlayer(p); [COL[i], LIGHT[i], DARK[i]] = was; cx.restore();
   }])].sort((a, b) => a[0] - b[0]); all.forEach(a => a[1]());
   r.members.forEach((m, i) => { // names, and what was just said
-    const y = m.y - 122 - (m.hat || m.ch === 4 ? 12 : 0); const wide = m.name.length * 15 + 16; cx.fillStyle = 'rgba(8,11,20,.62)'; rr(m.x - wide / 2, y - 15, wide, 30, 9); cx.fill(); txt(m.name, m.x, y, 21, m === me ? LIGHT[i] : '#fff');
+    const y = m.y - 122 - (m.hat || m.ch === 4 ? 12 : 0) - (m.busy && m !== me ? 33 : 0); const busy = m.busy && m !== me, label = busy ? `${m.name} is picking a ${m.busy === 1 ? 'character' : 'color'}...` : m.name, wide = label.length * (busy ? 10 : 15) + 16; cx.fillStyle = 'rgba(8,11,20,.62)'; rr(m.x - wide / 2, y - 15, wide, 30, 9); cx.fill(); txt(label, m.x, y, 21, m === me ? LIGHT[i] : busy ? '#c3c8d4' : '#fff', 'center', 800, wide - 10);
     if (m.sayT > 0) { cx.globalAlpha = clamp(m.sayT * 2, 0, 1); cx.font = `700 20px ${FONT}`; const s = m.say.length > 34 ? m.say.slice(0, 33) + '…' : m.say, w = cx.measureText(s).width + 26; cx.fillStyle = '#fff'; rr(m.x - w / 2, y - 54, w, 36, 12); cx.fill(); cx.beginPath(); cx.moveTo(m.x - 7, y - 19); cx.lineTo(m.x + 7, y - 19); cx.lineTo(m.x, y - 10); cx.fill(); cx.fillStyle = '#10131c'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(s, m.x, y - 35); cx.globalAlpha = 1; }
   });
   const n = r.members.length, h = r.members[0]; pill(`${h.name}'S SHIP`, 640, 34, 30, LIGHT[0]); choice('LEAVE', LEAVE_BTN, false);
