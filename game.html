@@ -84,14 +84,40 @@ const bots = [null, null]; // a bot's brain, for a player nobody is controlling
 let room = null;
 const me = () => room ? room.me : 0, guest = () => !!room && !room.host, gone = i => !!room && !!room.members[i] && room.members[i].gone;
 const on = (set, i, a) => KEYS[i][a].some(k => set.has(k)) || (!i && set.has('t-' + a)); // t-: a finger on the screen
-const own = (set, a) => !paused && (on(set, 0, a) || on(set, 1, a));
-const held = (i, a) => room ? i === room.me ? own(down, a) : room.host && !!room.members[i].in.hold[a] : bots[i] ? !!bots[i].hold[a] : on(down, i, a);
-const tapped = (i, a) => room ? i === room.me ? own(pressed, a) : room.host && !!room.members[i].in.tap[a] : bots[i] ? !!bots[i].tap[a] : on(pressed, i, a);
+/* Controllers: number 0 pressing "jump" shows up as the key "g0-jump". In versus every player has a seat: one half of the
+   keyboard { kb } or a controller { pad }. Alone or online, any controller works next to the keyboard. */
+let seats = [{ kb: 0 }, { kb: 1 }], padUsed = false, toast = '', toastT = 0;
+const padWas = new Map(), padList = () => { try { return [...navigator.getGamepads()].filter(p => p && p.connected && p.buttons.length > 9); } catch { return []; } };
+const anyPad = (set, a) => { for (const k of padWas.keys()) if (set.has(`g${k}-${a}`)) return true; return false; };
+const seatOn = (set, s, a) => !!s && (s.pad === undefined ? on(set, s.kb, a) : set.has(`g${s.pad}-${a}`));
+const local = (set, i, a) => bots[1] ? on(set, i, a) || (!i && anyPad(set, a)) : seatOn(set, seats[i], a);
+function pollPads() {
+  const list = padList(); for (const k of padWas.keys()) if (!list.some(p => p.index === k)) { padWas.delete(k); for (const c of [...down]) if (c.startsWith(`g${k}-`)) down.delete(c); }
+  for (const p of list) {
+    const b = (...n) => n.some(k => p.buttons[k] && (p.buttons[k].pressed || p.buttons[k].value > .35)), [x = 0, y = 0] = p.axes, was = padWas.get(p.index) || null;
+    const now = { l: x < -.4 || b(14), r: x > .4 || b(15), u: y < -.6 || b(12), d: y > .6 || b(13), a: b(0), b: b(1), x: b(2), y: b(3), lt: b(4, 6), rt: b(5, 7), go: b(9) };
+    padWas.set(p.index, now); if (!was) continue; // whatever is held while it connects does not count
+    const hit = k => now[k] && !was[k]; if (Object.keys(now).some(hit)) { padUsed = true; audio(); }
+    const fight = !paused && ['ready', 'play', 'point'].includes(state), walk = !paused && state === 'lobby' && room && !room.panel;
+    const use = fight ? { left: 'l', right: 'r', jump: 'a y', slam: 'd', fire: 'x rt', block: 'b lt' } : walk ? { left: 'l', right: 'r', jump: 'u', slam: 'd' } : paused ? {} : state === 'char' ? { left: 'l', right: 'r', jump: 'u', slam: 'd', fire: 'a' } : state === 'pick' ? { left: 'l', right: 'r', fire: 'a' } : state === 'join' ? { fire: 'a', block: 'b', start: 'go' } : {};
+    for (const a of [...ACTS, 'start']) { const c = `g${p.index}-${a}`, by = use[a] ? use[a].split(' ') : []; if (by.some(k => now[k])) { down.add(c); if (by.some(hit)) pressed.add(c); } else down.delete(c); }
+    const keys = paused ? { a: 'Space', b: 'Space', y: 'KeyQ', go: 'Escape' } : fight || state === 'char' || state === 'pick' ? { go: 'Escape' } : walk ? { a: 'Enter', go: 'Escape' } : state === 'join' ? {} : state === 'over' ? { a: 'Enter' } : { l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', a: 'Enter', b: 'Escape' };
+    if (state === 'shop') { keys.lt = 'KeyQ'; keys.rt = 'KeyE'; }
+    for (const k in keys) if (hit(k)) { if (binding) { if (k === 'b') binding = null; } else pressed.add(keys[k]); }
+  }
+}
+addEventListener('gamepadconnected', () => { toast = 'Controller connected'; toastT = performance.now(); });
+addEventListener('gamepaddisconnected', e => { toast = 'Controller disconnected'; toastT = performance.now(); if (!room && inFight() && (bots[1] ? padUsed : seats.some(s => s.pad === e.gamepad.index))) paused = true; });
+// what to press on the choosing screens
+const hint = (w, what) => (bots[1] || room ? padUsed : seats[w] && seats[w].pad !== undefined) ? `Stick  to choose      A  to ${what}` : room ? `${keyName(0, 'left')}  ${keyName(0, 'right')}  or  ${keyName(1, 'left')}  ${keyName(1, 'right')}  to choose      ${keyName(0, 'fire')}  to ${what}` : (k => `${keyName(k, 'left')}  ${keyName(k, 'right')}  to choose      ${keyName(k, 'fire')}  to ${what}`)(bots[1] ? 0 : seats[w].kb);
+const own = (set, a) => !paused && (on(set, 0, a) || on(set, 1, a) || anyPad(set, a));
+const held = (i, a) => room ? i === room.me ? own(down, a) : room.host && !!room.members[i].in.hold[a] : bots[i] ? !!bots[i].hold[a] : local(down, i, a);
+const tapped = (i, a) => room ? i === room.me ? own(pressed, a) : room.host && !!room.members[i].in.tap[a] : bots[i] ? !!bots[i].tap[a] : local(pressed, i, a);
 addEventListener('keydown', e => {
   if (e.metaKey || typing(e)) return; // Control is a game key, so only Command shortcuts are left alone
   e.preventDefault();
   if (binding) { if (!e.repeat) bindKey(e.code); return; }
-  if (!e.repeat) { down.add(e.code); pressed.add(e.code); }
+  if (!e.repeat) { down.add(e.code); pressed.add(e.code); padUsed = false; }
   audio();
 });
 const typing = e => !!e.target && e.target.tagName === 'INPUT';
@@ -410,7 +436,7 @@ let pts = [0, 0], rounds = [0, 0], pointWinner = 0, roundWon = false;
 const toWin = () => players.length > 2 ? 3 : ROUNDS_TO_WIN; // with more players a match has more rounds in it anyway
 let hats = [0, 0, 0, 0], extras = [{}, {}, {}, {}]; // what each player bought: hats, and skin, trail and boom
 let menuSel = 0, levelSel = 1; // one or two players, and how good the bot is
-let charTurn = 0, charSel = [0, 1], charOk = false, tint = [0, 0, 0, 0];
+let charTurn = 0, charSel = [0, 1, 2, 3], charOk = false, tint = [0, 0, 0, 0];
 let picks = [], hand = [], handLv = [], sel = 0, picked = -1, chooser = null, pickBg = Math.random() * 5 | 0, lastMouse = null;
 const go = s => {
   if (s === 'menu') { wear(0, 0); wear(1, 1); } // the first screen is always orange and blue
@@ -428,8 +454,8 @@ function mkPlayer(i, cards, ch) {
     squash: 0, dead: false, revives: s.revive, recoil: 0, inv: 0, bob: 0, idle: 0, sway: .13, squashV: 0, jx: 0, jy: 0, jvx: 0, jvy: 0, gun: { x: 0, y: 0, vx: 0, vy: 0 }, hand: null, feet: null, gr: null };
 }
 function newMatch() {
-  hats.fill(0); extras = [looks[0], bots[1] ? {} : looks[1], {}, {}]; hats[0] = looks[0].hat; if (!bots[1]) hats[1] = looks[1].hat; if (bots[1]) choosePaint(paint); else { wear(0, 0); wear(1, 1); } // versus is always orange against blue
-  pts = [0, 0]; rounds = [0, 0];
+  hats.fill(0); extras = [looks[0], bots[1] ? {} : looks[1], {}, {}]; hats[0] = looks[0].hat; if (!bots[1]) hats[1] = looks[1].hat; if (bots[1]) choosePaint(paint); else [0, 1, 3, 4].forEach((k, i) => wear(i, k)); // versus is always orange, blue, green, purple
+  pts = Array(bots[1] ? 2 : seats.length).fill(0); rounds = [...pts];
   charTurn = 0; charOk = false; go('char');
 }
 function stepChar() {
@@ -437,8 +463,8 @@ function stepChar() {
   if (charOk) {
     if (stateT < .6) return;
     charOk = false;
-    if (w === 0) { charTurn = 1; go('char'); }
-    else { players = [0, 1].map(i => mkPlayer(i, [], charSel[i])); startPicks([0, 1]); }
+    if (w + 1 < pts.length) { charTurn++; go('char'); }
+    else { players = pts.map((_, i) => mkPlayer(i, [], charSel[i])); startPicks(pts.map((_, i) => i)); }
     return;
   }
   if (stateT < .3) return;
@@ -770,7 +796,7 @@ function stepBullet(b) {
         b.o = t.i; b.vx *= -1.1; b.vy *= -1.1; b.life = 4; b.trail = []; b.seen = undefined;
         burst(b.x, b.y, '#fff', 14, 420, 5, .3); sfx.parry(); return true;
       }
-      if (d < t.s.r + b.r) {
+      if (Math.min(d, Math.hypot(dx, dy - t.s.r * .55)) < t.s.r + b.r) { // the body is drawn bigger, so the head counts too
         const v = Math.hypot(b.vx, b.vy) || 1, me = players[b.o];
         burst(b.x, b.y, COL[t.i], 16, 420, 6, .5);
         const dealt = hurt(t, b.dmg, b.vx / v * 230 * b.knock, b.vy / v * 160 * b.knock - 60);
@@ -949,11 +975,12 @@ function step() {
   const w = turn(); if (w >= 0 && bots[w]) { botMenu(w); click = null; }
   if (state === 'menu') {
     const row = menuRow(), k = stepButtons(row.map(b => b[1]), Math.min(menuSel, row.length - 1)); menuSel = k.sel;
-    if (k.ok) { sfx.pick(); const m = row[menuSel][0]; if (m === 'ONLINE') { bots[1] = null; go('online'); } else if (m === 'VERSUS') { bots[1] = null; newMatch(); } else if (m === 'SHOP') openShop(); else if (m === 'SETTINGS') { bindMsg = ''; go('settings'); } else go('level'); }
+    if (k.ok) { sfx.pick(); const m = row[menuSel][0]; if (m === 'ONLINE') { bots[1] = null; go('online'); } else if (m === 'VERSUS') { bots[1] = null; seats = []; [0, 1, 3, 4].forEach((k, i) => wear(i, k)); go('join'); } else if (m === 'SHOP') openShop(); else if (m === 'SETTINGS') { bindMsg = ''; go('settings'); } else go('level'); }
   } else if (state === 'level') {
     const back = pressed.has('Escape') || inside(click, BACK_BTN), k = stepButtons(LEVEL_BTNS, levelSel); levelSel = k.sel;
     if (back) { sfx.move(); go('menu'); } else if (k.ok) { sfx.pick(); bots[1] = newBot(LEVELS[levelSel]); newMatch(); }
   }
+  else if (state === 'join') stepJoin();
   else if (state === 'shop') stepShop();
   else if (state === 'settings') stepSettings();
   else if (state === 'online') stepOnline();
@@ -1079,6 +1106,35 @@ function drawShop() {
   txt(name, 430, 620, 32, '#fff', 'left', 900, 390); txt(shopMsg || SAYS[k], 430, 656, 19, shopMsg ? '#ffe27a' : '#c4cada', 'left', 600, 400);
   const say = own ? k === 'hat' || k === 'skin' ? 'WEAR' : 'USE' : `BUY  ${cost}`; if (worn) choice('IN USE', BUY_BTN, false); else button(say, BUY_BTN, own ? '#ffffff' : wallet.n >= cost ? '#a6ec3f' : '#7a829a', false);
   choice('BACK', SHOP_BACK, false);
+}
+
+/* ---------- versus: who is playing ---------- */
+const joinTile = k => [70 + k * 290, 150, 270, 330], JOIN_START = [490, 596, 300, 72], JOIN_BACK = [70, 606, 150, 52];
+function stepJoin() {
+  if (pressed.has('Escape') || inside(click, JOIN_BACK)) { sfx.move(); return go('menu'); }
+  if (stateT < .15) return; let start = inside(click, JOIN_START);
+  const same = (a, b) => a.kb === b.kb && a.pad === b.pad, all = [{ kb: 0 }, { kb: 1 }, ...[...padWas.keys()].map(pad => ({ pad }))]; seats = seats.filter(s => all.some(d => same(s, d)));
+  for (let k = seats.length; k < 4; k++) if (inside(click, joinTile(k))) { const d = all.find(d => d.pad === undefined && !seats.some(s => same(s, d))); if (d) { seats.push(d); sfx.block(); } break; }
+  for (const d of all) {
+    const at = seats.findIndex(s => same(s, d));
+    if (seatOn(pressed, d, 'block')) { sfx.move(); if (at < 0) { if (d.pad !== undefined) return go('menu'); } else seats.splice(at, 1); }
+    else if (seatOn(pressed, d, 'fire') && at < 0) { if (seats.length < 4) { seats.push(d); sfx.block(); } }
+    else if (at >= 0 && (seatOn(pressed, d, 'fire') || (d.pad !== undefined && pressed.has(`g${d.pad}-start`)))) start = true;
+  }
+  if (start && seats.length > 1) { sfx.pick(); newMatch(); }
+}
+function drawJoin() {
+  const pads = padWas.size; txt("WHO'S PLAYING?", 640, 74, 68, '#fff');
+  for (let k = 0; k < 4; k++) {
+    const b = joinTile(k), [x, y, w] = b, s = seats[k], X = x + w / 2; panel(b, !!s, COL[k]);
+    if (s) { demoBlob(k, X, y + 150, 2.5, charSel[k], true, k < 2 ? looks[k].hat : 0, k < 2 ? looks[k].skin : 0); txt(NAME[k], X, y + 262, 32, LIGHT[k], 'center', 900); txt(s.pad === undefined ? `Keyboard ${s.kb ? 'right' : 'left'}` : 'Controller', X, y + 298, 19, '#dbe0ec', 'center', 600); }
+    else if (k === seats.length) { cx.globalAlpha = .65 + .35 * Math.sin(T * 4); txt('PRESS', X, y + 120, 24, '#dbe0ec', 'center', 800); cx.fillStyle = '#45cf6b'; circle(X, y + 180, 34); cx.fill(); txt('A', X, y + 182, 42, '#10131c', 'center', 900); txt('TO JOIN', X, y + 242, 24, '#dbe0ec', 'center', 800); cx.globalAlpha = 1; }
+    else txt('+', X, y + 170, 60, '#59627f', 'center', 800);
+  }
+  txt(`Keyboard  press ${keyName(0, 'fire')} or ${keyName(1, 'fire')} to join      Controller  press A to join, B to leave`, 640, 514, 20, '#dbe0ec', 'center', 600);
+  txt(pads ? `${pads} controller${pads > 1 ? 's' : ''} connected.   Stick  move   A  jump   X  shoot   B  block   Down  slam` : 'Connected a controller? Press any button on it so the game can see it', 640, 550, 18, pads ? '#93efa3' : '#aab2c6', 'center', 600);
+  if (seats.length > 1) button('START', JOIN_START, '#ffffff', false); else choice('START', JOIN_START, false);
+  choice('BACK', JOIN_BACK, false);
 }
 
 /* ---------- settings ---------- */
@@ -1320,12 +1376,12 @@ function drawShadows() { // drawn into one mask, so that overlapping shadows mer
   for (const q of map.r) castShadow(g, corners(q), L);
   for (const [x, y, r] of map.saw) castShadow(g, ringPts(x, y, r), L);
   for (const p of players) if (!p.dead) {
-    const R = p.s.r; const [sx, sy] = swayAt(p); castShadow(g, ringPts(p.x + p.jx * .7 + sx, p.y - R * .2 + p.jy * .6 + sy, R * .78), L);
+    const R = p.s.r; const [sx, sy] = swayAt(p); castShadow(g, ringPts(p.x + p.jx * .7 + sx, p.y - R * .62 + p.jy * .6 + sy, R * .78 * BIG), L);
     if (p.feet) for (const q of p.feet) castShadow(g, [[p.x + q.side * R * .2, p.y], [p.x + q.side * R * .35, p.y], [q.x - R * .1, q.y], [q.x + R * .1, q.y]], L);
   }
   cx.globalAlpha = SHADOW; cx.imageSmoothingQuality = 'high'; cx.drawImage(shadowCv, 0, 0, map.w, map.h); cx.globalAlpha = 1;
 }
-const fighting = () => !['menu', 'level', 'char', 'pick', 'online', 'lobby', 'vote', 'shop', 'settings'].includes(state);
+const fighting = () => !['menu', 'level', 'char', 'pick', 'online', 'lobby', 'vote', 'shop', 'settings', 'join'].includes(state);
 function drawBg() {
   const fight = fighting(), pick = state === 'pick', n = pickBg % PICK_THEMES.length, key = fight ? 'wall' + MAPS.indexOf(map) : pick ? 'pick' + n : 'menu', ta = pick ? .3 : .8;
   const lay = scenes[key] || layerOf(key, .75, W, H, g => wall(g, W, H, fight ? theme() : pick ? PICK_THEMES[n] : MENU_THEME, fight ? MAPS.indexOf(map) : 99 + n));
@@ -1344,7 +1400,7 @@ function drawBg() {
 function drawMap(sc) {
   drawShadows();
   const key = 'blocks' + MAPS.indexOf(map);
-  if (!scenes[key]) { const px = sc * W / map.w; layerOf(key, px, map.w, map.h, paintBlocks); }
+  if (!scenes[key]) { const px = Math.min(sc * W / map.w * 1.7, (touch ? 2400 : 3800) / map.w); layerOf(key, px, map.w, map.h, paintBlocks); }
   cx.drawImage(scenes[key], 0, 0, map.w, map.h);
   for (const [x, y, r] of map.saw) {
     glow(x, y, r * 1.7, '#ff4d5e', .16);
@@ -1433,7 +1489,20 @@ function drawFace(p, r) {
 }
 
 // keeps health bars and numbers readable on the big maps
-const uiScale = () => Math.max(1, map.w / W) ** .75;
+const uiScale = () => Math.max(1, cam.w / W) ** .75;
+/* The camera shows everybody who is still in the fight and gets as close as that allows. Characters are also drawn BIG
+   times the size they collide with, standing on the same spot. */
+const BIG = 1.35; let cam = { x: 0, y: 0, w: W }, camAt = 0;
+function moveCam() {
+  const now = performance.now(), dt = Math.min(.05, (now - camAt) / 1000), on = players.filter(p => !p.dead); camAt = now;
+  if ((state === 'ready' && stateT < .45) || !(cam.w <= map.w)) { cam = { x: 0, y: 0, w: map.w }; return; } // the whole map first
+  if (!on.length) return;
+  const X = on.map(p => p.x), Y = on.map(p => p.y), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.max(0, Math.min(...Y)), y1 = Math.min(map.h, Math.max(...Y));
+  const w = clamp(Math.max(x1 - x0 + 440, (y1 - y0 + 330) * W / H), Math.min(map.w, 940), map.w), k = 1 - Math.exp(-dt * (w > cam.w ? 6 : 1.8)), cx0 = cam.x + cam.w / 2, cy0 = cam.y + cam.w * H / W / 2, m = 1 - Math.exp(-dt * 5);
+  const cw = cam.w + (w - cam.w) * k, ch = cw * H / W, mx = cx0 + ((x0 + x1) / 2 - cx0) * m, my = cy0 + ((y0 + y1) / 2 - 25 - cy0) * m;
+  cam = { w: cw, x: clamp(mx - cw / 2, 0, map.w - cw), y: clamp(my - ch / 2, 0, map.h - ch) };
+}
+function drawFighter(p) { const y = p.y + p.s.r; cx.save(); cx.translate(p.x, y); cx.scale(BIG, BIG); cx.translate(-p.x, -y); drawPlayer(p); cx.restore(); }
 // a bendy limb of fixed length: the closer its ends are, the more it bows out towards `side`
 function limb(x0, y0, x1, y1, len, side, width, wx = 0, wy = 0) {
   const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy) || 1, bow = Math.min(len * .5, Math.sqrt(Math.max(0, len * len - d * d)) * .6) * side;
@@ -1559,10 +1628,10 @@ function drawScore() {
     if (pts[i] >= 1) { cx.beginPath(); cx.arc(x, y, r, Math.PI / 2, Math.PI * 1.5); cx.fill(); }
     if (pts[i] >= 2) { circle(x, y, r); cx.fill(); }
     cx.strokeStyle = COL[i]; cx.lineWidth = 6; circle(x, y, r); cx.stroke();
-    if (room) { txt(NAME[i], x, y + 116, 26, LIGHT[i], 'center', 800, 240); txt(rounds[i], x, y + 160, 40, '#fff'); }
+    if (room || players.length > 2) { txt(NAME[i], x, y + 116, 26, LIGHT[i], 'center', 800, 240); txt(rounds[i], x, y + 160, 40, '#fff'); }
   }
   txt(roundWon ? `ROUND ${NAME[pointWinner]}` : `POINT ${NAME[pointWinner]}`, 640, 180, 76, COL[pointWinner], 'center', 800, 1100);
-  if (!room) txt(`${rounds[0]}  –  ${rounds[1]}`, 640, 510, 40, '#fff');
+  if (!room && players.length < 3) txt(`${rounds[0]}  –  ${rounds[1]}`, 640, 510, 40, '#fff');
   if (paid) drawPaid(640, 590);
   cx.globalAlpha = 1;
 }
@@ -1665,8 +1734,8 @@ function drawPick() {
     txt(`${c.n} ${ROMAN[L]}`, 219, 566, 32, '#fff', 'center', 800, 360);
     c.lv[L][0].forEach((t, j) => txt(cardLine(t), 219, 602 + j * 28, 23, t[0] === '-' ? '#ff8b95' : '#93efa3', 'center', 600, 366));
     if (!bots[w] && picked < 0 && mine) button('PICK', PICK_BTN, COL[w], false);
-  } else if (room) { if (mine) txt(`${keyName(0, 'left')}  ${keyName(0, 'right')}  or  ${keyName(1, 'left')}  ${keyName(1, 'right')}  to choose      ${keyName(0, 'fire')}  to pick`, 640, 73, 16, '#d5dae6', 'center', 600); }
-  else if (!bots[w]) txt(`${keyName(w, 'left')}  ${keyName(w, 'right')}  to choose      ${keyName(w, 'fire')}  to pick`, 640, 73, 16, '#d5dae6', 'center', 600);
+  } else if (room) { if (mine) txt(hint(w, 'pick'), 640, 73, 16, '#d5dae6', 'center', 600); }
+  else if (!bots[w]) txt(hint(w, 'pick'), 640, 73, 16, '#d5dae6', 'center', 600);
 }
 // characters on the menus; `big` gives the featured one a wider sway
 const demos = {};
@@ -1731,7 +1800,7 @@ function drawMenu() {
     return;
   }
   menuRow().forEach(([s, b], k) => choice(s, b, k === menuSel)); drawPurse(1250, 40);
-  txt('click, or use  ↑  ↓  and press Space', 640, 526, 15, '#aab2c6', 'center', 600);
+  txt(padWas.size ? 'Controller ready. Press A to choose' : 'click, or use the keys. Xbox controllers work too', 640, 526, 15, '#aab2c6', 'center', 600);
   drawControls(496, [250, 1050]);
   txt('Win 2 fights to take a round. The loser picks a power-up. First to ' + ROUNDS_TO_WIN + ' rounds wins.', 640, 640, 18, '#dbe0ec', 'center', 600);
   txt('Your gun aims itself.      Esc  pause      M  sound on/off      Fan-made, inspired by ROUNDS from Landfall', 640, 678, 14, '#aab2c6', 'center', 600);
@@ -1753,14 +1822,14 @@ function drawChar() {
   if (bots[charTurn]) return drawWaiting(charTurn);
   const w = charTurn, c = charSel[w], pop = charOk ? 1 + .12 * Math.sin(clamp(stateT * 4, 0, 1) * Math.PI) : 1;
   txt(bots[1] ? 'CHOOSE YOUR CHARACTER' : `${NAME[w]}, CHOOSE YOUR CHARACTER`, 640, 58, 54, LIGHT[w]);
-  if (!bots[w]) txt(touch ? 'Tap one to look at it' : `${keyName(w, 'left')}  ${keyName(w, 'right')}  to choose      ${keyName(w, 'fire')}  to confirm`, 640, 106, touch ? 23 : 18, '#d5dae6', 'center', 600);
+  if (!bots[w]) txt(touch ? 'Tap one to look at it' : hint(w, 'confirm'), 640, 106, touch ? 23 : 18, '#d5dae6', 'center', 600);
   CHARS.forEach((ch, k) => {
     const [x, y, tw, th] = charTile(k), on = k === c;
     cx.fillStyle = on ? '#252b3f' : 'rgba(18,21,32,.8)'; rr(x, y, tw, th, 14); cx.fill();
     cx.lineWidth = on ? 5 : 2; cx.strokeStyle = on ? COL[w] : inside(mouse, charTile(k)) ? '#aeb6ca' : '#3a4159'; cx.stroke();
     demoBlob(w, x + tw / 2, y + 84, on ? 1.45 : 1.25, k, on, hats[w], extras[w].skin);
     txt(ch.n, x + tw / 2, y + 147, 19, on ? '#fff' : '#aeb6ca');
-    if (w === 1 && k === charSel[0]) { cx.fillStyle = COL[0]; rr(x + tw / 2 - 40, y + th + 5, 80, 20, 6); cx.fill(); txt(NAME[0], x + tw / 2, y + th + 16, 12, '#10131c'); }
+    charSel.slice(0, w).map((c, j) => c === k ? j : -1).filter(j => j >= 0).forEach((j, q, all) => { const X = x + tw / 2 + (q - (all.length - 1) / 2) * 58; cx.fillStyle = COL[j]; rr(X - 27, y + th + 5, 54, 20, 6); cx.fill(); txt(NAME[j], X, y + th + 16, 12, '#10131c', 'center', 800, 48); });
   });
   cx.fillStyle = 'rgba(18,21,32,.8)'; rr(240, 346, 800, 266, 18); cx.fill();
   demoBlob(w, 405, 490, 3.2 * pop, c, true, hats[w], extras[w].skin);
@@ -1779,7 +1848,7 @@ function drawChar() {
       const [x, y, tw, th] = swatch(k), on = k === paint; cx.fillStyle = p[1]; rr(x, y, tw, th, 10); cx.fill();
       if (on || inside(mouse, swatch(k))) { cx.lineWidth = on ? 5 : 2; cx.strokeStyle = '#fff'; rr(x, y, tw, th, 10); cx.stroke(); }
     });
-    if (!touch) txt(`${keyName(0, 'jump')}  ${keyName(0, 'slam')}  to change color`, 138, 632, 14, '#d5dae6', 'center', 600);
+    if (!touch) txt(padUsed ? 'Up  Down  to change color' : `${keyName(0, 'jump')}  ${keyName(0, 'slam')}  to change color`, 138, 632, 14, '#d5dae6', 'center', 600);
   }
   if (!bots[w] || charOk) button(charOk ? 'READY!' : 'CONFIRM', CONFIRM_BTN, charOk ? '#ffffff' : COL[w], inside(mouse, CONFIRM_BTN));
 }
@@ -1792,6 +1861,7 @@ function draw() {
   cx.fillStyle = '#0b0d16'; cx.fillRect(0, 0, cv.width, cv.height);
   cx.setTransform(sc, 0, 0, sc, ox, oy); cx.save(); cx.beginPath(); cx.rect(0, 0, W, H); cx.clip(); if (state === 'lobby') cx.restore(); else { drawBg(); cx.restore(); }
   if (state === 'menu') drawMenu();
+  else if (state === 'join') drawJoin();
   else if (state === 'shop') drawShop();
   else if (state === 'settings') drawSettings();
   else if (state === 'online') drawOnline();
@@ -1802,9 +1872,9 @@ function draw() {
   else if (state === 'pick') { if (players.length < 3) drawHud(); drawPick(); }
   else {
     cx.save(); if (prefs.shake) cx.translate(rand(-.5, .5) * shake, rand(-.5, .5) * shake);
-    cx.scale(W / map.w, W / map.w);
-    drawMap(sc); drawBullets(); for (const p of players) if (guest() && sync && p.i === room.me) { cx.save(); cx.translate(sync.ox, sync.oy); drawPlayer(p); cx.restore(); } else drawPlayer(p); drawFx();
-    if (room && state !== 'over' && (state === 'ready' || stateT < 1.5) && !players[room.me].dead) { const p = players[room.me], u = uiScale(), y = p.y - p.s.r * 1.72 - 40 * u - 5 * Math.sin(T * 8); txt('YOU', p.x, y, Math.round(26 * u), '#fff', 'center', 900); cx.fillStyle = '#fff'; cx.beginPath(); cx.moveTo(p.x - 8 * u, y + 15 * u); cx.lineTo(p.x + 8 * u, y + 15 * u); cx.lineTo(p.x, y + 23 * u); cx.fill(); } cx.restore();
+    moveCam(); cx.scale(W / cam.w, W / cam.w); cx.translate(-cam.x, -cam.y);
+    drawMap(sc); drawBullets(); for (const p of players) if (guest() && sync && p.i === room.me) { cx.save(); cx.translate(sync.ox, sync.oy); drawFighter(p); cx.restore(); } else drawFighter(p); drawFx();
+    if (room && state !== 'over' && (state === 'ready' || stateT < 1.5) && !players[room.me].dead) { const p = players[room.me], u = uiScale(), y = p.y + p.s.r - (p.s.r * 2.72 + 20 * u) * BIG - 14 * u - 5 * Math.sin(T * 8); txt('YOU', p.x, y, Math.round(26 * u), '#fff', 'center', 900); cx.fillStyle = '#fff'; cx.beginPath(); cx.moveTo(p.x - 8 * u, y + 15 * u); cx.lineTo(p.x + 8 * u, y + 15 * u); cx.lineTo(p.x, y + 23 * u); cx.fill(); } cx.restore();
     drawHud();
     if (state === 'ready') { const z = 1 + Math.max(0, .25 - stateT) * 3; cx.save(); cx.translate(640, 160); cx.scale(z, z); txt(stateT < .6 ? 'READY' : 'FIGHT!', 0, 0, 84, '#ffffff'); cx.restore(); }
     if (state === 'ready' && firstTouchFight()) for (const d of [-1, 1]) {
@@ -1826,8 +1896,9 @@ function draw() {
     cx.fillStyle = 'rgba(8,10,16,.82)'; cx.fillRect(-W, -H, W * 3, H * 3); txt(room ? 'LEAVE THE ROOM?' : 'PAUSED', 640, 200, room ? 80 : 100, '#fff', 'center', 900);
     if (room) txt(room.host ? 'You are the host, so this closes the room for everybody' : 'The game keeps going while you decide', 640, 280, 24, '#dbe0ec', 'center', 600);
     if (touch || room) { button(room ? 'STAY' : 'RESUME', PAUSE_BTNS[0], COL[me()], false); button(room ? 'LEAVE' : 'MENU', PAUSE_BTNS[1], '#ffffff', false); }
-    else { txt('Esc or Space to keep playing      Q  to quit to the menu', 640, 290, 20, '#c4cada', 'center', 600); drawControls(390); }
+    else { txt('Controller   stick to move,  A  jump,  X  shoot,  B  block,  down  slam', 640, 560, 18, '#aab2c6', 'center', 600); txt(padUsed ? 'A  to keep playing      Y  to quit to the menu' : 'Esc or Space to keep playing      Q  to quit to the menu', 640, 290, 20, '#c4cada', 'center', 600); drawControls(390); }
   }
+  if (toast && performance.now() - toastT < 3000) pill(toast, 640, 690, 22, '#93efa3');
 }
 
 function drawStick() {
@@ -2525,9 +2596,9 @@ let last = performance.now(), acc = 0;
 function frame(now) { requestAnimationFrame(frame); watchSpeed(now); advance(now); draw(); stepUi(); }
 function advance(now) {
   const el = Math.min(room ? .25 : .05, (now - last) / 1000); last = now;
-  const who = turn(), ask = touch || room;
+  pollPads(); const who = turn(), ask = touch || room;
   for (const i of [0, 1, 2, 3]) tint[i] += ((who === i ? 1 : 0) - tint[i]) * Math.min(1, el * 5);
-  if (pressed.has('Escape') && !['menu', 'level', 'online', 'shop', 'settings'].includes(state) && !(room && room.panel)) { paused = !paused; pressed.clear(); }
+  if (pressed.has('Escape') && !['menu', 'level', 'online', 'shop', 'settings', 'join'].includes(state) && !(room && room.panel)) { paused = !paused; pressed.clear(); }
   else if (paused) {
     if (pressed.has('Space') || (ask && inside(click, PAUSE_BTNS[0]))) paused = false;
     else if (pressed.has('KeyQ') || (ask && inside(click, PAUSE_BTNS[1]))) { paused = false; if (room) leaveRoom(); else go('menu'); }

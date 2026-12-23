@@ -8,6 +8,11 @@ A fan-made platform shooter duel, inspired by [ROUNDS](https://landfall.se/round
 - `docs/` is the phone app that the address above serves. `./phone.sh` builds it from `game.html` and `phone/`.
 - `./build.sh` builds the Mac app, `ROUNDS.app` (run it before `phone.sh`, which takes the icon from it).
 
+## Controllers and versus
+
+VERSUS is for 2 to 4 people at one computer: press shoot on the keyboard, or A on an Xbox controller (Bluetooth or cable), to
+join. Stick moves, A jumps, X or RT shoots, B or LT blocks, down slams, Menu pauses. Controllers work everywhere else too.
+
 ## Settings and the shop
 
 SETTINGS on the first screen changes the keys of both players, sound, screen shake and how finely the picture is drawn.
