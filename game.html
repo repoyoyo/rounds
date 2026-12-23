@@ -115,7 +115,7 @@ function pollPads() {
     if (Math.hypot(ax, ay) > .35 && !prefs.aim) { if (fight) { padAim.delete(p.index); padAim.set(p.index, Math.atan2(ay, ax)); padUsed = true; } } else if (!fight && !paused) padAim.delete(p.index);
     const use = fight ? { left: 'l', right: 'r', jump: padMap.jump.join(' '), slam: padMap.slam.join(' '), fire: padMap.fire.join(' '), block: padMap.block.join(' ') } : walk ? { left: 'l', right: 'r', jump: 'u', slam: 'd' } : paused ? {} : state === 'char' ? { left: 'l', right: 'r', jump: 'u', slam: 'd', fire: 'a' } : state === 'pick' ? { left: 'l', right: 'r', fire: 'a' } : state === 'join' ? { fire: 'a', block: 'b', start: 'go' } : {};
     for (const a of [...ACTS, 'start']) { const c = `g${p.index}-${a}`, by = use[a] ? use[a].split(' ') : []; if (by.some(k => now[k])) { down.add(c); if (by.some(hit)) pressed.add(c); } else down.delete(c); }
-    const keys = paused ? { a: 'Space', b: 'Space', y: 'KeyQ', go: 'Escape' } : fight || state === 'char' || state === 'pick' ? { go: 'Escape' } : walk ? { a: 'Enter', go: 'Escape' } : state === 'join' ? {} : state === 'over' ? { a: 'Enter' } : { l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', a: 'Enter', b: 'Escape' };
+    const keys = paused ? { a: 'Space', b: 'Space', y: 'KeyQ', go: 'Escape' } : fight ? { go: 'Escape' } : state === 'char' || state === 'pick' ? { b: 'Escape', go: 'Escape' } : walk ? { a: 'Enter', go: 'Escape' } : state === 'join' ? {} : state === 'over' ? { a: 'Enter', b: 'Escape' } : { l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', a: 'Enter', b: 'Escape' };
     if (state === 'shop') { keys.lt = keys.lb = 'KeyQ'; keys.rt = keys.rb = 'KeyE'; }
     for (const k in keys) if (hit(k)) { if (binding) { if (k === 'b') binding = null; } else pressed.add(keys[k]); }
   }
@@ -123,7 +123,7 @@ function pollPads() {
 addEventListener('gamepadconnected', () => { toast = 'Controller connected'; toastT = performance.now(); });
 addEventListener('gamepaddisconnected', e => { toast = 'Controller disconnected'; toastT = performance.now(); if (!room && inFight() && (bots[1] ? padUsed : seats.some(s => s.pad === e.gamepad.index))) paused = true; });
 // what to press on the choosing screens
-const hint = (w, what) => (bots[1] || room ? padUsed : seats[w] && seats[w].pad !== undefined) ? `Left stick  to choose      A  to ${what}` : room ? `${keyName(0, 'left')}  ${keyName(0, 'right')}  or  ${keyName(1, 'left')}  ${keyName(1, 'right')}  to choose      ${keyName(0, 'fire')}  to ${what}` : (k => `${keyName(k, 'left')}  ${keyName(k, 'right')}  to choose      ${keyName(k, 'fire')}  to ${what}`)(bots[1] ? 0 : seats[w].kb);
+const hint = (w, what) => (bots[1] || room ? padUsed : seats[w] && seats[w].pad !== undefined) ? `Left stick  to choose      A  to ${what}      B  to go back` : room ? `${keyName(0, 'left')}  ${keyName(0, 'right')}  or  ${keyName(1, 'left')}  ${keyName(1, 'right')}  to choose      ${keyName(0, 'fire')}  to ${what}` : (k => `${keyName(k, 'left')}  ${keyName(k, 'right')}  to choose      ${keyName(k, 'fire')}  to ${what}`)(bots[1] ? 0 : seats[w].kb);
 const own = (set, a) => !paused && (on(set, 0, a) || on(set, 1, a) || anyPad(set, a));
 const held = (i, a) => room ? i === room.me ? own(down, a) : room.host && !!room.members[i].in.hold[a] : bots[i] ? !!bots[i].hold[a] : local(down, i, a);
 const tapped = (i, a) => room ? i === room.me ? own(pressed, a) : room.host && !!room.members[i].in.tap[a] : bots[i] ? !!bots[i].tap[a] : local(pressed, i, a);
@@ -472,8 +472,14 @@ function newMatch() {
   pts = Array(bots[1] ? 2 : seats.length).fill(0); rounds = [...pts];
   charTurn = 0; charOk = false; go('char');
 }
+// BACK on the screens after PLAY. Before the first fight it goes one screen back; later it asks first, because the match would be lost
+const CHAR_BACK = [300, 634, 150, 52], PICK_BACK = [24, 104, 130, 46], OVER_BACK = [565, 624, 150, 52];
+const firstPick = () => state === 'pick' && !room && picks.length === pts.length && players.every(p => !p.cards.length);
+const backs = () => state === 'char' || firstPick() || (state === 'over' && !room); // here Escape goes back instead of pausing
+const wantsBack = b => pressed.has('Escape') || inside(click, b);
 function stepChar() {
   const w = charTurn;
+  if (wantsBack(CHAR_BACK)) { sfx.move(); if (charOk && !bots[w]) { charOk = false; return go('char'); } charOk = false; if (w) { charTurn--; return go('char'); } return go(bots[1] ? 'level' : 'join'); }
   if (charOk) {
     if (stateT < .6) return;
     charOk = false;
@@ -986,7 +992,7 @@ function step() {
   T += DT; stateT += DT; shake *= .94;
   if (pressed.has('KeyM')) { prefs.mute = muted = !muted; save('rounds-prefs', prefs); }
   if (room) { stepNet(); if (!room) { pressed.clear(); click = null; return; } if (guest() && state !== 'lobby') { stepGuest(); pressed.clear(); click = null; return; } }
-  const w = turn(); if (w >= 0 && bots[w]) { botMenu(w); click = null; }
+  const w = turn(); if (w >= 0 && bots[w]) { botMenu(w); if (state !== 'char' || !inside(click, CHAR_BACK)) click = null; }
   if (state === 'menu') {
     const row = menuRow(), k = stepButtons(row.map(b => b[1]), Math.min(menuSel, row.length - 1)); menuSel = k.sel;
     if (k.ok) { sfx.pick(); const m = row[menuSel][0]; if (m === 'ONLINE') { bots[1] = null; go('online'); } else if (m === 'VERSUS') { bots[1] = null; seats = []; [0, 1, 3, 4].forEach((k, i) => wear(i, k)); go('join'); } else if (m === 'SHOP') openShop(); else if (m === 'SETTINGS') { bindMsg = ''; go('settings'); } else go('level'); }
@@ -1004,7 +1010,7 @@ function step() {
   else if (state === 'char') stepChar();
   else if (state === 'pick') stepPick();
   else if (state === 'over' && room) { stepFx(DT); if ((stateT > 1.2 && (anyStart() || click)) || stateT > 12) toLobby(); }
-  else if (state === 'over') { stepFx(DT); if (stateT > 1.2 && (anyStart() || (touch && click))) newMatch(); }
+  else if (state === 'over') { stepFx(DT); if (wantsBack(OVER_BACK)) { sfx.move(); go('menu'); } else if (stateT > 1.2 && (anyStart() || (touch && click))) newMatch(); }
   else {
     if (state === 'point') slow = Math.min(1, slow + DT * .7);
     const ctl = state === 'play';
@@ -1027,7 +1033,12 @@ function step() {
   pressed.clear(); click = null;
 }
 function stepPick() {
-  const w = picks[0]; stepChooser();
+  const w = picks[0];
+  if (picked < 0 && !bots[w]) {
+    if (firstPick() && wantsBack(PICK_BACK)) { sfx.move(); charTurn = bots[1] ? 0 : pts.length - 1; charOk = false; return go('char'); }
+    if (inside(click, PICK_BACK)) { sfx.move(); paused = true; click = null; return; }
+  }
+  stepChooser();
   if (picked >= 0) {
     if (guest()) return;
     if (stateT > .7) { picks.shift(); if (picks.length) { dealHand(); go('pick'); } else startFight(); }
@@ -1777,6 +1788,7 @@ function drawPick() {
   const mine = !room || w === room.me;
   txt(!mine ? `${NAME[w]} IS PICKING` : bots[1] || room ? 'PICK A CARD' : `${NAME[w]}, PICK A CARD`, 640, 38, 44, LIGHT[w]);
   if (room && picked < 0 && stateT > PICK_TIME - 10) txt(Math.max(0, Math.ceil(PICK_TIME - stateT)), 1200, 640, 60, '#fff');
+  if (picked < 0) choice(firstPick() ? 'BACK' : 'MENU', PICK_BACK, inside(mouse, PICK_BACK) && !touch);
   if (touch) { // the cards are small on a phone, so the one being pointed at is spelled out
     const c = CARDS[hand[sel]], L = handLv[sel]; cx.fillStyle = 'rgba(10,14,24,.88)'; rr(24, 536, 390, 168, 14); cx.fill(); cx.lineWidth = 3; cx.strokeStyle = COL[w]; cx.stroke();
     txt(`${c.n} ${ROMAN[L]}`, 219, 566, 32, '#fff', 'center', 800, 360);
@@ -1867,7 +1879,7 @@ function drawWaiting(w) {
   txt(state === 'char' ? 'a character' : 'a power-up', 640, 610, 30, '#dbe0ec', 'center', 600);
 }
 function drawChar() {
-  if (bots[charTurn]) return drawWaiting(charTurn);
+  if (bots[charTurn]) { drawWaiting(charTurn); return choice('BACK', CHAR_BACK, inside(mouse, CHAR_BACK) && !touch); }
   const w = charTurn, c = charSel[w], pop = charOk ? 1 + .12 * Math.sin(clamp(stateT * 4, 0, 1) * Math.PI) : 1;
   txt(bots[1] ? 'CHOOSE YOUR CHARACTER' : `${NAME[w]}, CHOOSE YOUR CHARACTER`, 640, 58, 54, LIGHT[w]);
   if (!bots[w]) txt(touch ? 'Tap one to look at it' : hint(w, 'confirm'), 640, 106, touch ? 23 : 18, '#d5dae6', 'center', 600);
@@ -1898,6 +1910,7 @@ function drawChar() {
     });
     if (!touch) txt(padUsed ? 'Up  Down  to change color' : `${keyName(0, 'jump')}  ${keyName(0, 'slam')}  to change color`, 138, 632, 14, '#d5dae6', 'center', 600);
   }
+  choice('BACK', CHAR_BACK, inside(mouse, CHAR_BACK) && !touch);
   if (!bots[w] || charOk) button(charOk ? 'READY!' : 'CONFIRM', CONFIRM_BTN, charOk ? '#ffffff' : COL[w], inside(mouse, CONFIRM_BTN));
 }
 // whose turn it is on the choosing screens, or -1
@@ -1936,16 +1949,17 @@ function draw() {
       cx.globalAlpha = .7; cx.fillStyle = '#0b0d14'; cx.fillRect(-W, -H, W * 3, H * 3); cx.globalAlpha = 1;
       glow(640, 330, 560, COL[pointWinner], .5); txt(bots[1] ? pointWinner ? 'BOT WINS!' : 'YOU WIN!' : room && pointWinner === room.me ? 'YOU WIN!' : `${NAME[pointWinner]} WINS!`, 640, 290, 140, COL[pointWinner], 'center', 900, 1160);
       txt(rounds.join('  –  '), 640, 400, 46, '#fff');
-      if (stateT > 1.2) txt(room ? room.host ? touch ? 'Tap to go back to the ship' : 'Press Space to go back to the ship' : 'Going back to the ship soon' : touch ? 'Tap for a rematch' : 'Press Space for a rematch', 640, 480, touch ? 32 : 24, '#dbe0ec', 'center', 600);
+      if (stateT > 1.2) txt(room ? room.host ? touch ? 'Tap to go back to the ship' : 'Press Space to go back to the ship' : 'Going back to the ship soon' : touch ? 'Tap for a rematch' : padUsed ? 'A  for a rematch      B  for the menu' : 'Press Space for a rematch', 640, 480, touch ? 32 : 24, '#dbe0ec', 'center', 600);
       if (paid) drawPaid(640, 570);
+      if (!room) choice('MENU', OVER_BACK, inside(mouse, OVER_BACK) && !touch);
     }
   }
   if (touch && fighting() && !paused) { cx.save(); drawPads(); cx.restore(); }
   if (paused) {
     cx.fillStyle = 'rgba(8,10,16,.82)'; cx.fillRect(-W, -H, W * 3, H * 3); txt(room ? 'LEAVE THE ROOM?' : 'PAUSED', 640, 200, room ? 80 : 100, '#fff', 'center', 900);
     if (room) txt(room.host ? 'You are the host, so this closes the room for everybody' : 'The game keeps going while you decide', 640, 280, 24, '#dbe0ec', 'center', 600);
-    if (touch || room) { button(room ? 'STAY' : 'RESUME', PAUSE_BTNS[0], COL[me()], false); button(room ? 'LEAVE' : 'MENU', PAUSE_BTNS[1], '#ffffff', false); }
-    else { txt(padHelp(), 640, 560, 18, '#aab2c6', 'center', 600, 1200); txt(padUsed ? 'A  to keep playing      Y  to quit to the menu' : 'Esc or Space to keep playing      Q  to quit to the menu', 640, 290, 20, '#c4cada', 'center', 600); drawControls(390); }
+    { button(room ? 'STAY' : 'RESUME', PAUSE_BTNS[0], COL[me()], false); button(room ? 'LEAVE' : 'MENU', PAUSE_BTNS[1], '#ffffff', false); }
+    if (!touch && !room) { txt(padHelp(), 640, 600, 18, '#aab2c6', 'center', 600, 1200); txt(padUsed ? 'A  to keep playing      Y  to quit to the menu' : 'Esc or Space to keep playing      Q  to quit to the menu', 640, 290, 20, '#c4cada', 'center', 600); drawControls(465); }
   }
   if (toast && performance.now() - toastT < 3000) pill(toast, 640, 690, 22, '#93efa3');
 }
@@ -2645,12 +2659,12 @@ let last = performance.now(), acc = 0;
 function frame(now) { requestAnimationFrame(frame); watchSpeed(now); advance(now); draw(); stepUi(); }
 function advance(now) {
   const el = Math.min(room ? .25 : .05, (now - last) / 1000); last = now;
-  pollPads(); const who = turn(), ask = touch || room;
+  pollPads(); const who = turn();
   for (const i of [0, 1, 2, 3]) tint[i] += ((who === i ? 1 : 0) - tint[i]) * Math.min(1, el * 5);
-  if (pressed.has('Escape') && !['menu', 'level', 'online', 'shop', 'settings', 'pad', 'join'].includes(state) && !(room && room.panel)) { paused = !paused; pressed.clear(); }
+  if (pressed.has('Escape') && !['menu', 'level', 'online', 'shop', 'settings', 'pad', 'join'].includes(state) && !(backs() && !paused) && !(room && room.panel)) { paused = !paused; pressed.clear(); }
   else if (paused) {
-    if (pressed.has('Space') || (ask && inside(click, PAUSE_BTNS[0]))) paused = false;
-    else if (pressed.has('KeyQ') || (ask && inside(click, PAUSE_BTNS[1]))) { paused = false; if (room) leaveRoom(); else go('menu'); }
+    if (pressed.has('Space') || inside(click, PAUSE_BTNS[0])) paused = false;
+    else if (pressed.has('KeyQ') || inside(click, PAUSE_BTNS[1])) { paused = false; if (room) leaveRoom(); else go('menu'); }
     pressed.clear(); click = null;
   }
   // online the others keep playing, so nothing ever stops

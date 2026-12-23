@@ -11,7 +11,7 @@ A fan-made platform shooter duel, inspired by [ROUNDS](https://landfall.se/round
 ## Controllers and versus
 
 VERSUS is for 2 to 4 people at one computer: press shoot on the keyboard, or A on an Xbox controller (Bluetooth or cable), to
-join. The left stick moves, the right stick aims, RT shoots, A jumps, LT blocks, down slams, Menu pauses; SETTINGS, CONTROLLER changes the buttons. Controllers work everywhere else too.
+join. The left stick moves, the right stick aims, RT shoots, A jumps, LT blocks, down slams, Menu pauses, B goes back on the choosing screens; SETTINGS, CONTROLLER changes the buttons. Controllers work everywhere else too.
 
 ## Settings and the shop
 
