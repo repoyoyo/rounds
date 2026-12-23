@@ -70,7 +70,7 @@ let binding = null; // the key being changed on the settings screen: { i, a }
 const KEY_NAMES = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', Enter: 'Return', Insert: 'Ins', Help: 'Ins', ShiftLeft: 'Shift', ShiftRight: 'R Shift', ControlLeft: 'Ctrl', ControlRight: 'R Ctrl', AltLeft: 'Alt', AltRight: 'R Alt', Slash: '/', Backslash: '\\', Comma: ',', Period: '.', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Backquote: '`', Backspace: 'Delete', CapsLock: 'Caps' };
 const keyName = (i, a) => { const k = KEYS[i][a][0]; return KEY_NAMES[k] || k.replace(/^Key|^Digit/, '').replace('Numpad', 'Num '); };
 function bindKey(code) {
-  const { i, a } = binding; if (code === 'Escape') { binding = null; return; }
+  const { i, a } = binding; if (code === 'Escape') { binding = null; return; } if (binding.pad) return;
   if (code === 'KeyM' || /^(Meta|OS|Fn)/.test(code) || !code) { bindMsg = 'That key is already used for something else. Try another one'; return; }
   const old = KEYS[i][a]; bindMsg = '';
   KEYS.forEach((p, j) => { for (const b in p) if ((j !== i || b !== a) && p[b].includes(code)) { const rest = p[b].filter(k => k !== code); p[b] = rest.length ? rest : old; if (!rest.length) bindMsg = 'That key was taken, so the two were swapped'; } });
@@ -87,29 +87,43 @@ const on = (set, i, a) => KEYS[i][a].some(k => set.has(k)) || (!i && set.has('t-
 /* Controllers: number 0 pressing "jump" shows up as the key "g0-jump". In versus every player has a seat: one half of the
    keyboard { kb } or a controller { pad }. Alone or online, any controller works next to the keyboard. */
 let seats = [{ kb: 0 }, { kb: 1 }], padUsed = false, toast = '', toastT = 0;
+const PAD_FIRST = { fire: ['rt', 'rb'], jump: ['a', 'lb'], block: ['lt', 'b'], slam: ['d', 'x'] }, PAD_NAMES = { a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', lt: 'LT', rt: 'RT', ls: 'L3', rs: 'R3', d: 'Down' };
+const padMap = JSON.parse(JSON.stringify(PAD_FIRST)); { const q = saved('rounds-pad', {}); for (const a in padMap) if (Array.isArray(q[a]) && q[a].length && q[a].every(k => Object.hasOwn(PAD_NAMES, k))) padMap[a] = q[a]; }
+const padName = a => PAD_NAMES[padMap[a][0]], padHelp = () => `Left stick  move      ${prefs.aim ? '' : 'Right stick  aim      '}${padName('fire')}  shoot      ${padName('jump')}  jump      ${padName('block')}  block      ${padName('slam')}  slam`;
+function bindPad(k) {
+  const a = binding.pad; if (k === 'go') { binding = null; return; } if (!PAD_NAMES[k]) return;
+  const old = padMap[a]; bindMsg = '';
+  for (const b in padMap) if (b !== a && padMap[b].includes(k)) { const rest = padMap[b].filter(q => q !== k); padMap[b] = rest.length ? rest : old; if (!rest.length) bindMsg = 'That button was taken, so the two were swapped'; }
+  padMap[a] = [k]; save('rounds-pad', padMap); binding = null; sfx.pick();
+}
+// where the right stick points; it stays there when the stick is let go. Until it is used in a fight, the gun aims itself
+const padAim = new Map();
+const stickAim = i => { if (room && i !== room.me) return room.host ? room.members[i].in.aim : undefined; if (bots[i] || prefs.aim) return undefined; return room || bots[1] ? [...padAim.values()].pop() : seats[i] && seats[i].pad !== undefined ? padAim.get(seats[i].pad) : undefined; };
 const padWas = new Map(), padList = () => { try { return [...navigator.getGamepads()].filter(p => p && p.connected && p.buttons.length > 9); } catch { return []; } };
 const anyPad = (set, a) => { for (const k of padWas.keys()) if (set.has(`g${k}-${a}`)) return true; return false; };
 const seatOn = (set, s, a) => !!s && (s.pad === undefined ? on(set, s.kb, a) : set.has(`g${s.pad}-${a}`));
 const local = (set, i, a) => bots[1] ? on(set, i, a) || (!i && anyPad(set, a)) : seatOn(set, seats[i], a);
 function pollPads() {
-  const list = padList(); for (const k of padWas.keys()) if (!list.some(p => p.index === k)) { padWas.delete(k); for (const c of [...down]) if (c.startsWith(`g${k}-`)) down.delete(c); }
+  const list = padList(); for (const k of padWas.keys()) if (!list.some(p => p.index === k)) { padWas.delete(k); padAim.delete(k); for (const c of [...down]) if (c.startsWith(`g${k}-`)) down.delete(c); }
   for (const p of list) {
-    const b = (...n) => n.some(k => p.buttons[k] && (p.buttons[k].pressed || p.buttons[k].value > .35)), [x = 0, y = 0] = p.axes, was = padWas.get(p.index) || null;
-    const now = { l: x < -.4 || b(14), r: x > .4 || b(15), u: y < -.6 || b(12), d: y > .6 || b(13), a: b(0), b: b(1), x: b(2), y: b(3), lt: b(4, 6), rt: b(5, 7), go: b(9) };
+    const b = (...n) => n.some(k => p.buttons[k] && (p.buttons[k].pressed || p.buttons[k].value > .35)), [x = 0, y = 0, ax = 0, ay = 0] = p.axes, was = padWas.get(p.index) || null;
+    const now = { l: x < -.4 || b(14), r: x > .4 || b(15), u: y < -.6 || b(12), d: y > .6 || b(13), a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), ls: b(10), rs: b(11), go: b(9) };
     padWas.set(p.index, now); if (!was) continue; // whatever is held while it connects does not count
     const hit = k => now[k] && !was[k]; if (Object.keys(now).some(hit)) { padUsed = true; audio(); }
     const fight = !paused && ['ready', 'play', 'point'].includes(state), walk = !paused && state === 'lobby' && room && !room.panel;
-    const use = fight ? { left: 'l', right: 'r', jump: 'a y', slam: 'd', fire: 'x rt', block: 'b lt' } : walk ? { left: 'l', right: 'r', jump: 'u', slam: 'd' } : paused ? {} : state === 'char' ? { left: 'l', right: 'r', jump: 'u', slam: 'd', fire: 'a' } : state === 'pick' ? { left: 'l', right: 'r', fire: 'a' } : state === 'join' ? { fire: 'a', block: 'b', start: 'go' } : {};
+    if (binding && binding.pad) { const k = Object.keys(now).find(hit); if (k) bindPad(k); continue; }
+    if (Math.hypot(ax, ay) > .35 && !prefs.aim) { if (fight) { padAim.delete(p.index); padAim.set(p.index, Math.atan2(ay, ax)); padUsed = true; } } else if (!fight && !paused) padAim.delete(p.index);
+    const use = fight ? { left: 'l', right: 'r', jump: padMap.jump.join(' '), slam: padMap.slam.join(' '), fire: padMap.fire.join(' '), block: padMap.block.join(' ') } : walk ? { left: 'l', right: 'r', jump: 'u', slam: 'd' } : paused ? {} : state === 'char' ? { left: 'l', right: 'r', jump: 'u', slam: 'd', fire: 'a' } : state === 'pick' ? { left: 'l', right: 'r', fire: 'a' } : state === 'join' ? { fire: 'a', block: 'b', start: 'go' } : {};
     for (const a of [...ACTS, 'start']) { const c = `g${p.index}-${a}`, by = use[a] ? use[a].split(' ') : []; if (by.some(k => now[k])) { down.add(c); if (by.some(hit)) pressed.add(c); } else down.delete(c); }
     const keys = paused ? { a: 'Space', b: 'Space', y: 'KeyQ', go: 'Escape' } : fight || state === 'char' || state === 'pick' ? { go: 'Escape' } : walk ? { a: 'Enter', go: 'Escape' } : state === 'join' ? {} : state === 'over' ? { a: 'Enter' } : { l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', a: 'Enter', b: 'Escape' };
-    if (state === 'shop') { keys.lt = 'KeyQ'; keys.rt = 'KeyE'; }
+    if (state === 'shop') { keys.lt = keys.lb = 'KeyQ'; keys.rt = keys.rb = 'KeyE'; }
     for (const k in keys) if (hit(k)) { if (binding) { if (k === 'b') binding = null; } else pressed.add(keys[k]); }
   }
 }
 addEventListener('gamepadconnected', () => { toast = 'Controller connected'; toastT = performance.now(); });
 addEventListener('gamepaddisconnected', e => { toast = 'Controller disconnected'; toastT = performance.now(); if (!room && inFight() && (bots[1] ? padUsed : seats.some(s => s.pad === e.gamepad.index))) paused = true; });
 // what to press on the choosing screens
-const hint = (w, what) => (bots[1] || room ? padUsed : seats[w] && seats[w].pad !== undefined) ? `Stick  to choose      A  to ${what}` : room ? `${keyName(0, 'left')}  ${keyName(0, 'right')}  or  ${keyName(1, 'left')}  ${keyName(1, 'right')}  to choose      ${keyName(0, 'fire')}  to ${what}` : (k => `${keyName(k, 'left')}  ${keyName(k, 'right')}  to choose      ${keyName(k, 'fire')}  to ${what}`)(bots[1] ? 0 : seats[w].kb);
+const hint = (w, what) => (bots[1] || room ? padUsed : seats[w] && seats[w].pad !== undefined) ? `Left stick  to choose      A  to ${what}` : room ? `${keyName(0, 'left')}  ${keyName(0, 'right')}  or  ${keyName(1, 'left')}  ${keyName(1, 'right')}  to choose      ${keyName(0, 'fire')}  to ${what}` : (k => `${keyName(k, 'left')}  ${keyName(k, 'right')}  to choose      ${keyName(k, 'fire')}  to ${what}`)(bots[1] ? 0 : seats[w].kb);
 const own = (set, a) => !paused && (on(set, 0, a) || on(set, 1, a) || anyPad(set, a));
 const held = (i, a) => room ? i === room.me ? own(down, a) : room.host && !!room.members[i].in.hold[a] : bots[i] ? !!bots[i].hold[a] : local(down, i, a);
 const tapped = (i, a) => room ? i === room.me ? own(pressed, a) : room.host && !!room.members[i].in.tap[a] : bots[i] ? !!bots[i].tap[a] : local(pressed, i, a);
@@ -117,7 +131,7 @@ addEventListener('keydown', e => {
   if (e.metaKey || typing(e)) return; // Control is a game key, so only Command shortcuts are left alone
   e.preventDefault();
   if (binding) { if (!e.repeat) bindKey(e.code); return; }
-  if (!e.repeat) { down.add(e.code); pressed.add(e.code); padUsed = false; }
+  if (!e.repeat) { down.add(e.code); pressed.add(e.code); padUsed = false; if (bots[1] || room) padAim.clear(); }
   audio();
 });
 const typing = e => !!e.target && e.target.tagName === 'INPUT';
@@ -768,8 +782,8 @@ function stepPlayer(p, ctl) {
     }
   }
   if (!o.dead) {
-    const t = aimAt(p, o) + (bots[p.i] ? bots[p.i].err : 0); let da = t - p.aim;
-    da = Math.atan2(Math.sin(da), Math.cos(da)); p.aim += da * Math.min(1, 22 * DT);
+    const hand = stickAim(p.i), mine = Number.isFinite(hand), t = mine ? hand : aimAt(p, o) + (bots[p.i] ? bots[p.i].err : 0); let da = t - p.aim;
+    da = Math.atan2(Math.sin(da), Math.cos(da)); p.aim += da * Math.min(1, (mine ? 45 : 22) * DT);
   }
   stepLegs(p);
 }
@@ -983,6 +997,7 @@ function step() {
   else if (state === 'join') stepJoin();
   else if (state === 'shop') stepShop();
   else if (state === 'settings') stepSettings();
+  else if (state === 'pad') stepPad();
   else if (state === 'online') stepOnline();
   else if (state === 'lobby') stepLobby();
   else if (state === 'vote') stepVote();
@@ -1132,7 +1147,7 @@ function drawJoin() {
     else txt('+', X, y + 170, 60, '#59627f', 'center', 800);
   }
   txt(`Keyboard  press ${keyName(0, 'fire')} or ${keyName(1, 'fire')} to join      Controller  press A to join, B to leave`, 640, 514, 20, '#dbe0ec', 'center', 600);
-  txt(pads ? `${pads} controller${pads > 1 ? 's' : ''} connected.   Stick  move   A  jump   X  shoot   B  block   Down  slam` : 'Connected a controller? Press any button on it so the game can see it', 640, 550, 18, pads ? '#93efa3' : '#aab2c6', 'center', 600);
+  txt(pads ? padHelp() : 'Connected a controller? Press any button on it so the game can see it', 640, 550, 18, pads ? '#93efa3' : '#aab2c6', 'center', 600, 1200);
   if (seats.length > 1) button('START', JOIN_START, '#ffffff', false); else choice('START', JOIN_START, false);
   choice('BACK', JOIN_BACK, false);
 }
@@ -1140,19 +1155,19 @@ function drawJoin() {
 /* ---------- settings ---------- */
 const BIND_ROWS = [['jump', 'JUMP'], ['left', 'LEFT'], ['right', 'RIGHT'], ['slam', 'DOWN / SLAM'], ['fire', 'SHOOT'], ['block', 'BLOCK']];
 let setSel = [0, 0];
-const setBtn = (c, r) => c === 3 ? [565, 640, 150, 50] : c < 2 ? [60 + c * 395 + 188, 184 + r * 68, 162, 54] : touch ? [440, 190 + r * 138, 400, 72] : [875, r < 3 ? 204 + r * 100 : 526, 320, r < 3 ? 54 : 56];
-const setRows = c => c === 3 ? 1 : c < 2 ? touch ? 0 : 6 : touch ? 3 : 4;
+const setBtn = (c, r) => c === 3 ? r ? [650, 640, 260, 50] : [480, 640, 150, 50] : c < 2 ? [60 + c * 395 + 188, 184 + r * 68, 162, 54] : touch ? [440, 190 + r * 138, 400, 72] : [875, r < 3 ? 204 + r * 100 : 526, 320, r < 3 ? 54 : 56];
+const setRows = c => c === 3 ? 2 : c < 2 ? touch ? 0 : 6 : touch ? 3 : 4;
 function stepSettings() {
   if (binding) { if (click) { binding = null; click = null; } else return; }
   const any = (...k) => k.some(c => pressed.has(c)), was = String(setSel); let [c, r] = setSel, hit = any('Space', 'Enter');
   if (touch && c < 2) c = 2;
   if (any('Escape')) { sfx.move(); return go('menu'); }
-  if (any('KeyD', 'ArrowRight')) c = c === 3 ? 3 : Math.min(2, c + 1); if (any('KeyA', 'ArrowLeft')) c = c === 3 ? 3 : Math.max(touch ? 2 : 0, c - 1);
-  if (any('KeyS', 'ArrowDown')) { if (c === 3) { } else if (r >= setRows(c) - 1) c = 3; else r++; } if (any('KeyW', 'ArrowUp')) { if (c === 3) { c = touch ? 2 : 1; r = 5; } else r = Math.max(0, r - 1); }
+  if (c === 3) { if (any('KeyD', 'ArrowRight')) r = 1; if (any('KeyA', 'ArrowLeft')) r = 0; } else if (any('KeyD', 'ArrowRight')) c = Math.min(2, c + 1); else if (any('KeyA', 'ArrowLeft')) c = Math.max(touch ? 2 : 0, c - 1);
+  if (any('KeyS', 'ArrowDown')) { if (c === 3) { } else if (r >= setRows(c) - 1) { c = 3; r = 0; } else r++; } if (any('KeyW', 'ArrowUp')) { if (c === 3) { c = touch ? 2 : 1; r = 5; } else r = Math.max(0, r - 1); }
   for (let q = 0; q < 4; q++) for (let k = 0; k < setRows(q); k++) { const b = setBtn(q, k); if (inside(click, b)) { c = q; r = k; hit = true; } else if (mouse !== rowMouse && inside(mouse, b)) { c = q; r = k; } }
   rowMouse = mouse; r = Math.min(r, setRows(c) - 1); setSel = [c, r]; if (String(setSel) !== was) sfx.move(); if (!hit) return;
   sfx.pick(); bindMsg = '';
-  if (c === 3) return go('menu');
+  if (c === 3) { if (r) { padSel = 0; return go('pad'); } return go('menu'); }
   if (c < 2) { binding = { i: c, a: BIND_ROWS[r][0] }; return; }
   if (r === 0) prefs.mute = muted = !muted; else if (r === 1) prefs.shake = !prefs.shake; else if (r === 2) { prefs.gfx = (prefs.gfx + 1) % 3; fine = 1; settled = false; tried = null; frames = []; sizeCanvas(); }
   else { JSON.parse(FIRST_KEYS).forEach((p, i) => Object.assign(KEYS[i], p)); try { localStorage.removeItem('rounds-keys'); } catch { } bindMsg = 'The keys are back to how they were'; }
@@ -1168,7 +1183,32 @@ function drawSettings() {
   [['Sound', muted ? 'OFF' : 'ON'], ['Screen shake', prefs.shake ? 'ON' : 'OFF'], ['Picture', ['AUTOMATIC', 'SHARPEST', 'FASTEST'][prefs.gfx]]].forEach(([s, v], r) => { const b = setBtn(2, r); txt(s, b[0] + b[2] / 2, b[1] - (touch ? 24 : 18), touch ? 26 : 19, '#c4cada', 'center', 700); panel(b, on(2, r)); txt(v, b[0] + b[2] / 2, b[1] + b[3] / 2 + 1, touch ? 32 : 24, '#fff', 'center', 900); });
   if (!touch) { const b = setBtn(2, 3); panel(b, on(2, 3)); txt('RESET KEYS', b[0] + b[2] / 2, b[1] + 29, 22, '#ffb0b4', 'center', 900); txt(['Goes faster by itself if it has to', 'Best looking', 'Choose this if it stutters'][prefs.gfx], 1035, 482, 16, '#aab2c6', 'center', 600, 340); }
   txt(binding ? 'Press the key you want, or Esc to cancel' : bindMsg || (touch ? ['Goes faster by itself if it has to', 'Best looking', 'Choose this if it stutters'][prefs.gfx] : 'Singleplayer uses the keys of player 1. Online, both sets work.'), 640, 622, touch ? 22 : 17, binding || bindMsg ? '#ffe35a' : '#aab2c6', 'center', 600);
-  choice('BACK', setBtn(3, 0), on(3, 0) && !touch);
+  choice('BACK', setBtn(3, 0), on(3, 0) && !touch); choice('CONTROLLER', setBtn(3, 1), on(3, 1) && !touch);
+}
+// the controller has a screen of its own; every controller uses the same buttons
+let padSel = 0;
+const PAD_ROWS = [['fire', 'SHOOT'], ['jump', 'JUMP'], ['block', 'BLOCK'], ['slam', 'SLAM']], padRow = r => r === 6 ? [565, 640, 150, 50] : [660, 168 + r * 74, 320, 58];
+function stepPad() {
+  if (binding) { if (click) { binding = null; click = null; } return; }
+  const any = (...k) => k.some(c => pressed.has(c)), was = padSel; let hit = any('Space', 'Enter');
+  if (any('Escape')) { sfx.move(); return go('settings'); }
+  if (any('KeyS', 'ArrowDown')) padSel = Math.min(6, padSel + 1); if (any('KeyW', 'ArrowUp')) padSel = Math.max(0, padSel - 1);
+  for (let k = 0; k < 7; k++) if (inside(click, padRow(k))) { padSel = k; hit = true; } else if (mouse !== rowMouse && inside(mouse, padRow(k))) padSel = k;
+  rowMouse = mouse; if (padSel !== was) sfx.move(); if (!hit) return; sfx.pick(); bindMsg = '';
+  if (padSel === 6) return go('settings');
+  if (padSel === 5) { Object.assign(padMap, JSON.parse(JSON.stringify(PAD_FIRST))); prefs.aim = 0; save('rounds-pad', padMap); save('rounds-prefs', prefs); bindMsg = 'The buttons are back to how they were'; }
+  else if (padSel === 4) { prefs.aim = prefs.aim ? 0 : 1; save('rounds-prefs', prefs); }
+  else if (!padWas.size) bindMsg = 'Connect a controller first, then press any button on it';
+  else binding = { pad: PAD_ROWS[padSel][0] };
+}
+function drawPad() {
+  txt('CONTROLLER', 640, 58, 68, '#fff'); cx.fillStyle = 'rgba(18,21,32,.86)'; rr(240, 112, 800, 502, 18); cx.fill(); cx.lineWidth = 3; cx.strokeStyle = padWas.size ? '#45cf6b' : '#59627f'; cx.stroke();
+  txt(padWas.size ? `${padWas.size} connected      Move and choose with the left stick` : 'No controller yet. Connect one and press any button on it', 640, 140, 18, padWas.size ? '#93efa3' : '#aab2c6', 'center', 600);
+  [...PAD_ROWS.map(([a, s]) => [s, padMap[a].map(k => PAD_NAMES[k]).join('  or  '), a]), ['AIM', prefs.aim ? 'AUTOMATIC' : 'RIGHT STICK'], ['ALL BUTTONS', 'RESET']].forEach(([s, v, a], r) => {
+    const b = padRow(r), wait = a && binding && binding.pad === a; txt(s, 300, b[1] + 30, 24, '#dbe0ec', 'left', 800); panel(b, wait || padSel === r, wait ? '#ffe35a' : '#fff'); txt(wait ? 'PRESS A BUTTON' : v, b[0] + 160, b[1] + 31, 24, wait ? '#ffe35a' : r === 5 ? '#ffb0b4' : '#fff', 'center', 900, 296);
+  });
+  txt(binding ? 'Press the button you want, or the Menu button to cancel' : bindMsg || (prefs.aim ? 'The gun points at the nearest enemy by itself' : 'The gun aims itself until you touch the right stick'), 640, 627, 16, binding || bindMsg ? '#ffe35a' : '#aab2c6', 'center', 600);
+  choice('BACK', padRow(6), padSel === 6);
 }
 
 /* ---------- drawing ---------- */
@@ -1381,7 +1421,7 @@ function drawShadows() { // drawn into one mask, so that overlapping shadows mer
   }
   cx.globalAlpha = SHADOW; cx.imageSmoothingQuality = 'high'; cx.drawImage(shadowCv, 0, 0, map.w, map.h); cx.globalAlpha = 1;
 }
-const fighting = () => !['menu', 'level', 'char', 'pick', 'online', 'lobby', 'vote', 'shop', 'settings', 'join'].includes(state);
+const fighting = () => !['menu', 'level', 'char', 'pick', 'online', 'lobby', 'vote', 'shop', 'settings', 'pad', 'join'].includes(state);
 function drawBg() {
   const fight = fighting(), pick = state === 'pick', n = pickBg % PICK_THEMES.length, key = fight ? 'wall' + MAPS.indexOf(map) : pick ? 'pick' + n : 'menu', ta = pick ? .3 : .8;
   const lay = scenes[key] || layerOf(key, .75, W, H, g => wall(g, W, H, fight ? theme() : pick ? PICK_THEMES[n] : MENU_THEME, fight ? MAPS.indexOf(map) : 99 + n));
@@ -1502,7 +1542,11 @@ function moveCam() {
   const cw = cam.w + (w - cam.w) * k, ch = cw * H / W, mx = cx0 + ((x0 + x1) / 2 - cx0) * m, my = cy0 + ((y0 + y1) / 2 - 25 - cy0) * m;
   cam = { w: cw, x: clamp(mx - cw / 2, 0, map.w - cw), y: clamp(my - ch / 2, 0, map.h - ch) };
 }
-function drawFighter(p) { const y = p.y + p.s.r; cx.save(); cx.translate(p.x, y); cx.scale(BIG, BIG); cx.translate(-p.x, -y); drawPlayer(p); cx.restore(); }
+function drawFighter(p) { const y = p.y + p.s.r; cx.save(); cx.translate(p.x, y); cx.scale(BIG, BIG); cx.translate(-p.x, -y); drawPlayer(p); cx.restore();
+  if (p.dead || !(room ? p.i === room.me : true) || !Number.isFinite(stickAim(p.i))) return; // where a shot would go
+  const c = Math.cos(p.aim), q = Math.sin(p.aim), v = p.s.bspeed, d = p.s.r + 14; cx.fillStyle = LIGHT[p.i];
+  for (let k = 2; k < 13; k++) { const t = k * 46 / v; cx.globalAlpha = .75 * (1 - k / 13); circle(p.x + c * (d + v * t), p.y + q * (d + v * t) + p.s.bgrav * t * t / 2, 3.6 * uiScale()); cx.fill(); } cx.globalAlpha = 1;
+}
 // a bendy limb of fixed length: the closer its ends are, the more it bows out towards `side`
 function limb(x0, y0, x1, y1, len, side, width, wx = 0, wy = 0) {
   const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy) || 1, bow = Math.min(len * .5, Math.sqrt(Math.max(0, len * len - d * d)) * .6) * side;
@@ -1864,6 +1908,7 @@ function draw() {
   else if (state === 'join') drawJoin();
   else if (state === 'shop') drawShop();
   else if (state === 'settings') drawSettings();
+  else if (state === 'pad') drawPad();
   else if (state === 'online') drawOnline();
   else if (state === 'lobby') drawLobby(sc);
   else if (state === 'vote') drawVote();
@@ -1896,7 +1941,7 @@ function draw() {
     cx.fillStyle = 'rgba(8,10,16,.82)'; cx.fillRect(-W, -H, W * 3, H * 3); txt(room ? 'LEAVE THE ROOM?' : 'PAUSED', 640, 200, room ? 80 : 100, '#fff', 'center', 900);
     if (room) txt(room.host ? 'You are the host, so this closes the room for everybody' : 'The game keeps going while you decide', 640, 280, 24, '#dbe0ec', 'center', 600);
     if (touch || room) { button(room ? 'STAY' : 'RESUME', PAUSE_BTNS[0], COL[me()], false); button(room ? 'LEAVE' : 'MENU', PAUSE_BTNS[1], '#ffffff', false); }
-    else { txt('Controller   stick to move,  A  jump,  X  shoot,  B  block,  down  slam', 640, 560, 18, '#aab2c6', 'center', 600); txt(padUsed ? 'A  to keep playing      Y  to quit to the menu' : 'Esc or Space to keep playing      Q  to quit to the menu', 640, 290, 20, '#c4cada', 'center', 600); drawControls(390); }
+    else { txt(padHelp(), 640, 560, 18, '#aab2c6', 'center', 600, 1200); txt(padUsed ? 'A  to keep playing      Y  to quit to the menu' : 'Esc or Space to keep playing      Q  to quit to the menu', 640, 290, 20, '#c4cada', 'center', 600); drawControls(390); }
   }
   if (toast && performance.now() - toastT < 3000) pill(toast, 640, 690, 22, '#93efa3');
 }
@@ -1930,7 +1975,7 @@ function drawPads() {
    socket). Everything that goes through a relay is encrypted with a key made from the room code, and the address used
    there is made from the code too, so neither the relay nor anyone listening on it can read it. From there the devices
    connect straight to one another (WebRTC). When a network does not allow that, the relay carries the game as well. */
-const VER = 3, MAX = 4, RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const VER = 4, MAX = 4, RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] };
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ', ACTS = ['left', 'right', 'jump', 'slam', 'block', 'fire'];
 const random = n => [...crypto.getRandomValues(new Uint8Array(n))];
@@ -2122,7 +2167,7 @@ function hostHears(l, m) {
   } else if (m.t === 'mv') { q.tx = clamp(num(m.x), FLOOR[0], FLOOR[1]); q.ty = clamp(num(m.y), FLOOR[2], FLOOR[3]); q.f = m.d < 0 ? -1 : 1; }
   else if (m.t === 'chat') { const s = String(m.text).trim().slice(0, 100), now = performance.now(); if (s && now - (q.said || -1e4) > 300) { q.said = now; note(s, q); } }
   else if (m.t === 'in') {
-    const n = q.in; if (!(m.s > n.seq) || !Array.isArray(m.c)) return; n.seq = m.s; n.steps = 0;
+    const n = q.in; if (!(m.s > n.seq) || !Array.isArray(m.c)) return; n.seq = m.s; n.steps = 0; n.aim = Number.isFinite(m.a) ? m.a : undefined;
     ACTS.forEach((a, k) => { n.hold[a] = !!(m.h >> k & 1); if (m.c[k] > (n.c[k] || 0)) n.tap[a] = true; n.c[k] = m.c[k]; });
   } else if (m.t === 'v') { if (m.e === room.epoch && state === 'vote') castVote(i, m.k); }
   else if ((m.t === 'sel' || m.t === 'take') && m.e === room.epoch && state === 'pick' && picks[0] === i && picked < 0 && whole(m.k, hand.length)) { sel = m.k; room.dirty = true; if (m.t === 'take') takeCard(i); }
@@ -2290,11 +2335,11 @@ function stepGuest() {
   if (state === 'point') slow = Math.min(1, slow + DT * .7);
   const p = players[room.me], s = sync, l = net.links.get('h'); let hold = 0, tap = false;
   ACTS.forEach((a, k) => { if (own(down, a)) hold |= 1 << k; if (own(pressed, a)) { s.count[k]++; tap = true; } });
-  s.step++; s.sent += DT;
-  if (tap || hold !== s.hold || s.sent > (l && l.ok ? .05 : .15)) {
+  s.step++; s.sent += DT; const aim = stickAim(room.me) ?? null, turned = aim !== s.aim && s.sent > .03;
+  if (tap || turned || hold !== s.hold || s.sent > (l && l.ok ? .05 : .15)) {
     if (tap || hold !== s.hold) s.acts = s.seq + 1;
-    s.hold = hold; s.sent = 0; s.seq++; s.at.set(s.seq, s.step); if (s.at.size > 150) s.at.delete(s.at.keys().next().value);
-    tellHost({ t: 'in', s: s.seq, h: hold, c: s.count }, true);
+    s.hold = hold; s.aim = aim; s.sent = 0; s.seq++; s.at.set(s.seq, s.step); if (s.at.size > 150) s.at.delete(s.at.keys().next().value);
+    tellHost({ t: 'in', s: s.seq, h: hold, c: s.count, a: aim === null ? null : f2(aim) }, true);
   }
   if (!p.dead) {
     stepPlayer(p, state === 'play' || (state === 'point' && stateT < 1));
@@ -2598,7 +2643,7 @@ function advance(now) {
   const el = Math.min(room ? .25 : .05, (now - last) / 1000); last = now;
   pollPads(); const who = turn(), ask = touch || room;
   for (const i of [0, 1, 2, 3]) tint[i] += ((who === i ? 1 : 0) - tint[i]) * Math.min(1, el * 5);
-  if (pressed.has('Escape') && !['menu', 'level', 'online', 'shop', 'settings', 'join'].includes(state) && !(room && room.panel)) { paused = !paused; pressed.clear(); }
+  if (pressed.has('Escape') && !['menu', 'level', 'online', 'shop', 'settings', 'pad', 'join'].includes(state) && !(room && room.panel)) { paused = !paused; pressed.clear(); }
   else if (paused) {
     if (pressed.has('Space') || (ask && inside(click, PAUSE_BTNS[0]))) paused = false;
     else if (pressed.has('KeyQ') || (ask && inside(click, PAUSE_BTNS[1]))) { paused = false; if (room) leaveRoom(); else go('menu'); }
