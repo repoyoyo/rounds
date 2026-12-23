@@ -385,6 +385,10 @@ const MAPS = [
   arena(2720, [[80, 1340, 1000, 50], [1240, 1260, 240, 40], [300, 1120, 420, 34], [900, 1060, 300, 34], [100, 900, 320, 34], [580, 860, 360, 34], [1140, 840, 440, 34], [320, 640, 320, 34], [840, 600, 260, 34], [1230, 460, 260, 34]], [240, 1290], [[1160, 1330, 44]])
 ];
 
+// in the same order; shown when voting for a map
+const MAP_NAMES = ['LEDGE', 'SAW PIT', 'PILLAR', 'STEPS', 'THE BOX', 'BRIDGES', 'TOWERS', 'CANYON', 'STAIRS', 'COURTYARD', 'HALLWAYS', 'LAMP POSTS', 'LONG FLOOR',
+  'TERRACES', 'CLIFFS', 'COLUMNS', 'BIG DECK', 'LADDERS', 'SKY PARK', 'FORTRESS', 'STEPPING STONES', 'TWIN CASTLES', 'PYRAMID', 'GREAT HALL'];
+
 /* ---------- state ---------- */
 let state = 'menu', paused = false, T = 0, stateT = 0, slow = 1, shake = 0;
 let players = [], bullets = [], parts = [], rings = [], texts = [];
@@ -469,12 +473,13 @@ function stepChooser() {
     spring(a.x, gx, 75, 14.5); spring(a.y, gy, 75, 14.5); spring(a.pt, use ? 1 : 0, 90, 17);
   }
 }
+const goodMaps = () => MAPS.map((_, i) => i).filter(i => !(room ? room.members.some(m => m.touch) : touch) || MAPS[i].w <= 1920).sort(() => Math.random() - .5);
 function startFight() {
   // shuffled bag: every map comes up once before any repeats
   // (on a phone only the smaller maps, where the characters are big enough to see)
-  if (!mapBag.length) mapBag = MAPS.map((_, i) => i).filter(i => !(room ? room.members.some(m => m.touch) : touch) || MAPS[i].w <= 1920).sort(() => Math.random() - .5);
+  if (!mapBag.length) mapBag = goodMaps();
   if (mapBag[mapBag.length - 1] === lastMap) mapBag.reverse();
-  lastMap = mapBag.pop(); map = MAPS[lastMap];
+  lastMap = room && room.vote && room.vote.map >= 0 ? room.vote.map : mapBag.pop(); map = MAPS[lastMap]; // a map that won the vote stays for the whole match
   fitPlayers(); go('ready');
 }
 // the third and fourth player start wherever is furthest from everybody else
@@ -931,6 +936,7 @@ function step() {
   }
   else if (state === 'online') stepOnline();
   else if (state === 'lobby') stepLobby();
+  else if (state === 'vote') stepVote();
   else if (state === 'char') stepChar();
   else if (state === 'pick') stepPick();
   else if (state === 'over' && room) { stepFx(DT); if ((stateT > 1.2 && (anyStart() || click)) || stateT > 12) toLobby(); }
@@ -1195,7 +1201,7 @@ function drawShadows() { // drawn into one mask, so that overlapping shadows mer
   }
   cx.globalAlpha = SHADOW; cx.imageSmoothingQuality = 'high'; cx.drawImage(shadowCv, 0, 0, map.w, map.h); cx.globalAlpha = 1;
 }
-const fighting = () => !['menu', 'level', 'char', 'pick', 'online', 'lobby'].includes(state);
+const fighting = () => !['menu', 'level', 'char', 'pick', 'online', 'lobby', 'vote'].includes(state);
 function drawBg() {
   const fight = fighting(), pick = state === 'pick', n = pickBg % PICK_THEMES.length, key = fight ? 'wall' + MAPS.indexOf(map) : pick ? 'pick' + n : 'menu', ta = pick ? .3 : .8;
   const lay = scenes[key] || layerOf(key, .75, W, H, g => wall(g, W, H, fight ? theme() : pick ? PICK_THEMES[n] : MENU_THEME, fight ? MAPS.indexOf(map) : 99 + n));
@@ -1648,6 +1654,7 @@ function draw() {
   if (state === 'menu') drawMenu();
   else if (state === 'online') drawOnline();
   else if (state === 'lobby') drawLobby(sc);
+  else if (state === 'vote') drawVote();
   else if (state === 'level') drawLevel();
   else if (state === 'char') drawChar();
   else if (state === 'pick') { if (players.length < 3) drawHud(); drawPick(); }
@@ -1709,7 +1716,7 @@ function drawPads() {
    socket). Everything that goes through a relay is encrypted with a key made from the room code, and the address used
    there is made from the code too, so neither the relay nor anyone listening on it can read it. From there the devices
    connect straight to one another (WebRTC). When a network does not allow that, the relay carries the game as well. */
-const VER = 1, MAX = 4, RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const VER = 2, MAX = 4, RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] };
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ', ACTS = ['left', 'right', 'jump', 'slam', 'block', 'fire'];
 const random = n => [...crypto.getRandomValues(new Uint8Array(n))];
@@ -1899,7 +1906,8 @@ function hostHears(l, m) {
   else if (m.t === 'in') {
     const n = q.in; if (!(m.s > n.seq) || !Array.isArray(m.c)) return; n.seq = m.s; n.steps = 0;
     ACTS.forEach((a, k) => { n.hold[a] = !!(m.h >> k & 1); if (m.c[k] > (n.c[k] || 0)) n.tap[a] = true; n.c[k] = m.c[k]; });
-  } else if ((m.t === 'sel' || m.t === 'take') && m.e === room.epoch && state === 'pick' && picks[0] === i && picked < 0 && whole(m.k, hand.length)) { sel = m.k; room.dirty = true; if (m.t === 'take') takeCard(i); }
+  } else if (m.t === 'v') { if (m.e === room.epoch && state === 'vote') castVote(i, m.k); }
+  else if ((m.t === 'sel' || m.t === 'take') && m.e === room.epoch && state === 'pick' && picks[0] === i && picked < 0 && whole(m.k, hand.length)) { sel = m.k; room.dirty = true; if (m.t === 'take') takeCard(i); }
 }
 function dropMember(i, why = 'left') {
   const q = room.members[i]; net.links.delete(q.link.id); const pc = q.link.pc; if (pc) setTimeout(() => pc.close(), 500);
@@ -1912,13 +1920,68 @@ function startMatch() {
   room.st = 'match'; room.panel = null; room.count = 0; bots[0] = bots[1] = null; const n = room.members.length;
   for (const m of room.members) { m.in = { hold: {}, tap: {}, c: m.in.c, seq: m.in.seq, steps: 0 }; m.fx = []; }
   pushRoom(); pts = room.members.map(() => 0); rounds = room.members.map(() => 0); players = room.members.map((m, i) => mkPlayer(i, [], m.ch));
-  openChat(false); startPicks(players.map(p => p.i));
+  openChat(false); mapBag = []; voteCur = 0;
+  room.vote = { maps: [...goodMaps().filter(i => i !== lastMap).slice(0, 5), -1], by: room.members.map(() => -1), win: -1, map: -1 }; go('vote');
 }
 function toLobby() { room.members = room.members.filter(m => !m.gone); room.st = 'lobby'; room.count = 0; room.members.forEach((m, i) => Object.assign(m, seat(i))); pushRoom(); enterLobby(); }
+/* The vote for a map: five maps and "shuffle" (a new map every fight). It ends when everybody has voted or the time is
+   up; when two are level, one of them is drawn at random. The host counts. */
+const VOTE_TIME = 15, voteTile = k => [470 + (k % 3 - 1) * 385, 112 + (k / 3 | 0) * 268, 340, 246];
+let voteCur = 0;
+function castVote(i, k) {
+  const v = room.vote; if (!v || v.win >= 0 || !whole(k, v.maps.length) || v.by[i] === k) return;
+  v.by[i] = k; v.wait = 0; room.dirty = true; sfx.move();
+}
+function stepVote() {
+  const v = room.vote; if (!v) return;
+  if (v.win >= 0) { if (room.host && stateT > 2.2) startPicks(players.map(p => p.i).filter(i => !gone(i))); return; }
+  if (!paused && stateT > .25) {
+    const any = (...k) => k.some(c => pressed.has(c)), n = v.maps.length, was = voteCur; let pick = -1;
+    if (any('KeyA', 'ArrowLeft')) voteCur = (voteCur + n - 1) % n; if (any('KeyD', 'ArrowRight')) voteCur = (voteCur + 1) % n;
+    if (any('KeyW', 'ArrowUp', 'KeyS', 'ArrowDown')) voteCur = (voteCur + 3) % n;
+    if (voteCur !== was) sfx.move();
+    if (any('Space', 'Enter')) pick = voteCur;
+    v.maps.forEach((_, k) => { if (inside(click, voteTile(k))) pick = voteCur = k; });
+    if (pick >= 0) { if (room.host) castVote(0, pick); else if (v.by[room.me] !== pick) { v.by[room.me] = pick; sfx.move(); tellHost({ t: 'v', e: room.epoch, k: pick }); } }
+  }
+  if (!room.host) return;
+  const votes = v.by.filter((_, i) => !gone(i)), all = votes.every(k => k >= 0); v.wait = all ? (v.wait || 0) + DT : 0;
+  if (v.wait < 1.2 && stateT < VOTE_TIME) return; // a moment to change your mind
+  const count = v.maps.map((_, k) => votes.filter(q => q === k).length), top = Math.max(...count), best = count.map((c, k) => k).filter(k => count[k] === top);
+  v.win = best[Math.random() * best.length | 0]; v.map = v.maps[v.win]; stateT = 0; room.dirty = true; sfx.pick();
+}
+function mapPicture(i) { // the real thing, drawn small and kept
+  const key = 'mini' + i; if (scenes[key]) return scenes[key];
+  const was = map; map = MAPS[i];
+  const c = layerOf(key, 680 / map.w, map.w, map.h, g => {
+    g.save(); g.scale(map.w / W, map.w / W); wall(g, W, H, theme(), i); g.restore(); paintBlocks(g);
+    for (const [x, y, r] of map.saw) { g.fillStyle = '#e8455a'; g.beginPath(); for (let k = 0; k < 24; k++) { const a = k / 24 * 6.2832, q = k % 2 ? r : r * .78; g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } g.fill(); g.fillStyle = '#1a1d29'; g.beginPath(); g.arc(x, y, r * .28, 0, 6.2832); g.fill(); }
+  });
+  map = was; return c;
+}
+function drawVote() {
+  const v = room.vote; if (!v) return; const won = v.win >= 0, mine = v.by[room.me];
+  txt(won ? v.map < 0 ? 'NEW MAP EVERY FIGHT' : MAP_NAMES[v.map] + ' WINS!' : 'VOTE FOR A MAP', 640, 56, 60, won ? '#ffe35a' : '#fff', 'center', 900, 1000);
+  if (!won) txt(Math.max(0, Math.ceil(VOTE_TIME - stateT)), 1210, 56, 52, stateT > VOTE_TIME - 5 ? '#ff8b95' : '#dbe0ec');
+  v.maps.forEach((m, k) => {
+    const [x, y, w, h] = voteTile(k), on = won ? k === v.win : k === mine, hot = !won && (inside(mouse, voteTile(k)) || (!touch && k === voteCur)), z = won && on ? 1 + .05 * Math.min(1, stateT * 5) : 1;
+    cx.save(); cx.translate(x + w / 2, y + h / 2); cx.scale(z, z); cx.translate(-w / 2, -h / 2); cx.globalAlpha = won && !on ? .25 : 1;
+    if (on) glow(w / 2, h / 2, 250, won ? '#ffe35a' : COL[room.me], .3);
+    cx.fillStyle = '#161c2c'; rr(0, 0, w, h, 14); cx.fill(); cx.save(); rr(0, 0, w, 191, 14); cx.clip();
+    if (m >= 0) cx.drawImage(mapPicture(m), 0, 0, w, 191);
+    else { const g = cx.createLinearGradient(w, 0, 0, 191); g.addColorStop(0, '#4a5680'); g.addColorStop(1, '#171b2e'); cx.fillStyle = g; cx.fillRect(0, 0, w, 191); txt('?', w / 2, 84, 120, '#fff', 'center', 900); txt('New map every fight', w / 2, 168, 19, '#dbe0ec', 'center', 600); }
+    cx.restore(); txt(m < 0 ? 'SHUFFLE' : MAP_NAMES[m], w / 2, 219, 26, on ? '#fff' : '#c4cada', 'center', 900, w - 24);
+    cx.lineWidth = on ? 6 : hot ? 4 : 2; cx.strokeStyle = on ? won ? '#ffe35a' : COL[room.me] : hot ? '#fff' : '#59627f'; rr(0, 0, w, h, 14); cx.stroke();
+    let n = 0; v.by.forEach((q, i) => { if (q !== k || gone(i)) return; const X = 36 + n++ * 58; cx.fillStyle = 'rgba(8,11,20,.72)'; circle(X, 34, 27); cx.fill(); cx.lineWidth = 3; cx.strokeStyle = COL[i]; cx.stroke(); demoBlob(i, X, 36, .62, room.members[i].ch, false, room.members[i].hat); }); // who voted for it
+    cx.restore();
+  });
+  const left = room.members.filter((m, i) => !m.gone && v.by[i] < 0).length;
+  txt(won ? 'Get ready' : mine < 0 ? touch ? 'Tap the map you want' : 'Click a map, or use the arrow keys and Space' : left ? `Waiting for ${left} more` : 'Everybody has voted', 640, 668, 25, '#dbe0ec', 'center', 600);
+}
 // the state of the match, sent whenever something changes
 function pushMatch() {
   room.dirty = false; room.sent = sel * 10 + picked;
-  tellAll({ t: 'g', o: room.told = (room.told || 0) + 1, e: room.epoch, st: state, q: +stateT.toFixed(3), pts, rounds, pw: pointWinner, rw: roundWon, picks, hand, lv: handLv, sel, picked, map: MAPS.indexOf(map), cards: players.map(p => p.cards) });
+  tellAll({ t: 'g', o: room.told = (room.told || 0) + 1, e: room.epoch, st: state, q: +stateT.toFixed(3), pts, rounds, pw: pointWinner, rw: roundWon, picks, hand, lv: handLv, sel, picked, map: MAPS.indexOf(map), v: room.vote, cards: players.map(p => p.cards) });
 }
 const FLAGS = p => (p.dead ? 1 : 0) | (p.ground > 0 ? 2 : 0) | (p.flash > 0 ? 4 : 0) | (p.slam !== null ? 8 : 0);
 const f2 = v => Math.round(v * 100) / 100;
@@ -1957,13 +2020,14 @@ function guestHears(l, m) {
 }
 function hearMatch(m) {
   if (m.o <= room.told || m.cards.length !== room.members.length || !MAPS[m.map]) return; room.told = m.o;
-  const fresh = m.e !== room.epoch, newFight = fresh && m.st === 'ready', newHand = fresh && m.st === 'pick'; room.epoch = m.e;
+  const fresh = m.e !== room.epoch, newFight = fresh && m.st === 'ready', newHand = fresh && m.st === 'pick', newVote = fresh && m.st === 'vote'; if (newVote) room.vote = null; room.epoch = m.e;
   [pts, rounds, pointWinner, roundWon, picks] = [m.pts, m.rounds, m.pw, m.rw, m.picks]; map = MAPS[m.map];
   if (newFight || players.length !== m.cards.length) players = m.cards.map((c, i) => mkPlayer(i, c, room.members[i].ch)); else players.forEach((p, i) => { p.cards = m.cards[i]; });
   if (newFight) { fitPlayers(); sync = newSync(); }
   if (fresh) { go(m.st); paused = false; if (m.st === 'over') sfx.win(); if (m.st === 'point') slow = .25; if (m.st === 'play') sync = sync || newSync(); }
   const mine = m.picks[0] === room.me, took = m.picked >= 0 && (picked < 0 || newHand);
   if (newHand) { chooser = null; pickBg++; lastMouse = mouse; picked = -1; }
+  if (m.st === 'vote' && m.v) { const was = room.vote; if (newVote) voteCur = 0; else if (was && m.v.win < 0 && String(was.by) !== String(m.v.by)) sfx.move(); if (m.v.win >= 0 && !(was && was.win >= 0)) sfx.pick(); room.vote = m.v; }
   hand = m.hand; handLv = m.lv; if (m.st !== 'pick') return void (stateT = m.q);
   if (!mine || newHand || m.picked >= 0) { if (sel !== m.sel && !newHand) sfx.move(); sel = m.sel; }
   if (took) { if (picked < 0) takeCard(m.picks[0]); } else if (m.picked < 0) stateT = Math.max(stateT, m.q);
@@ -1998,6 +2062,7 @@ function hearSnap(m) {
 // a guest's side of the game: its own player moves at once, the others follow the host a moment later
 function stepGuest() {
   if (state === 'pick') return stepPick();
+  if (state === 'vote') return stepVote();
   if (state === 'over') return stepFx(DT);
   if (!['ready', 'play', 'point'].includes(state) || !sync) return;
   if (state === 'point') slow = Math.min(1, slow + DT * .7);

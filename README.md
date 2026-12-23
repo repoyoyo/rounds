@@ -11,7 +11,8 @@ A fan-made platform shooter duel, inspired by [ROUNDS](https://landfall.se/round
 ## Online rooms
 
 One person hosts and gets a 6-letter code; up to 3 others join with it. Everybody waits on the ship, where the outfit and
-the color can be changed and there is a chat, until the host starts. Everybody fights at once and the last one standing gets
+the color can be changed and there is a chat, until the host starts. Then everybody votes for a map, or for
+shuffle (a new map every fight); the winner is used for that whole match. Everybody fights at once and the last one standing gets
 the point. With 3 or 4 players the first to 3 rounds wins.
 
 The host's device runs the game, so if the host leaves, the room closes. Devices find each other through two free public
