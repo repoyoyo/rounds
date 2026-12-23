@@ -956,20 +956,23 @@ function botFight(p) {
   b.clear = b.sight || Math.random() < (p.s.bounce || p.s.boom || p.s.homing ? .3 : .08);
   b.hold.fire = b.firing && b.clear && !(l.fire === 1 && o.blockT > .05);
 }
-// choosing screens, behind the 'is picking' cover
+// choosing screens: it looks around like a person would, one step at a time
 const BOT_LIKES = ['Second Wind', 'Slow Healer', 'Beefy', 'Vampire', 'Moon Boots', 'Trigger Happy', 'Venom', 'Heavy Slug', 'Pinball', 'Battering Ram', 'Shield Medic', 'Bloodhound', 'Ground Slam'];
 function botMenu(i) {
   const b = bots[i], pick = state === 'pick'; b.tap = {}; b.hold = {};
-  if (stateT < DT * 1.5) { b.want = -1; b.menuT = 0; }
+  if (stateT < DT * 1.5) { b.want = b.via = -1; b.sure = false; b.menuT = .45; }
   if (pick ? picked >= 0 : charOk) return;
   if ((b.menuT -= DT) > 0) return;
   if (b.want < 0) {
     if (!pick) b.want = Math.random() * CHARS.length | 0;
     else { const good = hand.map((c, k) => k).filter(k => handLv[k] || BOT_LIKES.includes(CARDS[hand[k]].n)); b.want = good.length && Math.random() < l3(b) ? good[Math.random() * good.length | 0] : Math.random() * 5 | 0; }
   }
-  // nobody sees this happen, so it goes straight to what it wants
-  if (pick) sel = b.want; else charSel[i] = b.want;
-  if (stateT > 1.5) b.tap.fire = true;
+  const n = pick ? 5 : CHARS.length, at = pick ? sel : charSel[i];
+  if (!b.sure && b.via < 0) { b.via = (b.want + 1 + Math.random() * (n - 1) | 0) % n; b.sure = true; } // has a look at another one first
+  const to = b.via >= 0 ? b.via : b.want;
+  if (at !== to) { const q = at + Math.sign(to - at); if (pick) sel = q; else charSel[i] = q; sfx.move(); b.menuT = .13 + Math.random() * .14; if (q === to) b.menuT = .4; }
+  else if (b.via >= 0) b.via = -1;
+  else b.tap.fire = true;
 }
 const l3 = b => LEVELS.indexOf(b.l) / 2; // how choosy it is about cards: easy takes anything, hard always wants a good one
 
@@ -1784,20 +1787,19 @@ function drawArms(w, { bx, by, up, a }) {
 const greyed = (c, k = .7) => '#' + rgbOf(c).map(v => Math.round(v + (128 - v) * k).toString(16).padStart(2, '0')).join('');
 function drawPick() {
   const w = picks[0]; if (w === undefined) return;
-  if (bots[w]) return drawWaiting(w);
   if (!chooser) stepChooser();
   const intro = picked >= 0 ? 1 : clamp(stateT * 2.6, 0, 1);
   cx.save(); cx.beginPath(); cx.rect(0, 0, W, H); cx.clip();
   hand.forEach((_, k) => { if (k !== sel) drawCard(k, w, intro); });
   const pose = drawChooser(w);
   drawCard(sel, w, intro); drawArms(w, pose); cx.restore();
-  const mine = !room || w === room.me;
+  const mine = room ? w === room.me : !bots[w];
   if (!mine) {
-    cx.fillStyle = `rgba(104,109,122,${picked < 0 ? .55 : .25})`; cx.fillRect(-W, -H, W * 3, H * 3); // it clears up when the card is taken
-    const s = `${room.members[w].name} ${picked < 0 ? 'is picking...' : `took ${CARDS[hand[picked]].n}`}`; cx.fillStyle = 'rgba(12,15,24,.78)'; rr(290, 8, 700, 66, 18); cx.fill(); txt(s, 640, 43, 42, LIGHT[w], 'center', 900, 660);
+    cx.fillStyle = `rgba(104,109,122,${picked < 0 ? .2 : 0})`; cx.fillRect(-W, -H, W * 3, H * 3); // it clears up when the card is taken
+    watching(`${whoIs(w)} ${picked < 0 ? 'is picking...' : `took ${CARDS[hand[picked]].n}`}`, w);
   } else txt(bots[1] || room ? 'PICK A CARD' : `${NAME[w]}, PICK A CARD`, 640, 38, 44, LIGHT[w]);
   if (room && picked < 0 && stateT > PICK_TIME - 10) txt(Math.max(0, Math.ceil(PICK_TIME - stateT)), 1200, 640, 60, '#fff');
-  if (picked < 0) choice(firstPick() ? 'BACK' : 'MENU', PICK_BACK, inside(mouse, PICK_BACK) && !touch);
+  if (picked < 0 && !bots[w]) choice(firstPick() ? 'BACK' : 'MENU', PICK_BACK, inside(mouse, PICK_BACK) && !touch);
   if (touch) { // the cards are small on a phone, so the one being pointed at is spelled out
     const c = CARDS[hand[sel]], L = handLv[sel]; cx.fillStyle = 'rgba(10,14,24,.88)'; rr(24, 536, 390, 168, 14); cx.fill(); cx.lineWidth = 3; cx.strokeStyle = COL[w]; cx.stroke();
     txt(`${c.n} ${ROMAN[L]}`, 219, 566, 32, '#fff', 'center', 800, 360);
@@ -1875,22 +1877,12 @@ function drawMenu() {
   txt('Your gun aims itself.      Esc  pause      M  sound on/off      Fan-made, inspired by ROUNDS from Landfall', 640, 678, 14, '#aab2c6', 'center', 600);
 }
 // what is shown while the bot makes up its mind
-function drawWaiting(w) {
-  const y = 400 + Math.sin(T * 2.2) * 6;
-  star(w, 640, 400, 4.6);
-  for (let k = 0; k < 3; k++) { // thought bubbles
-    const a = clamp(Math.sin(T * 2.5 - k * .7) * .5 + .6, .15, 1); cx.globalAlpha = a; cx.fillStyle = '#fff'; circle(545 - k * 42, y - 128 - k * 32, 9 + k * 7); cx.fill();
-  }
-  cx.globalAlpha = 1;
-  txt(`${NAME[w]} IS PICKING`, 640, 112, 76, LIGHT[w], 'center', 900);
-  for (let k = 0; k < 3; k++) { cx.globalAlpha = k <= (T * 2.5 | 0) % 3 ? 1 : .25; cx.fillStyle = LIGHT[w]; circle(610 + k * 30, 186, 7); cx.fill(); }
-  cx.globalAlpha = 1;
-  txt(state === 'char' ? 'a character' : 'a power-up', 640, 610, 30, '#dbe0ec', 'center', 600);
-}
+// the title while somebody else is choosing
+function watching(s, w) { cx.fillStyle = 'rgba(12,15,24,.78)'; rr(330, 8, 620, 66, 18); cx.fill(); txt(s, 640, 43, 42, LIGHT[w], 'center', 900, 590); }
+const whoIs = w => bots[w] ? `${bots[w].l.n} BOT` : room.members[w].name;
 function drawChar() {
-  if (bots[charTurn]) { drawWaiting(charTurn); return choice('BACK', CHAR_BACK, inside(mouse, CHAR_BACK) && !touch); }
   const w = charTurn, c = charSel[w], pop = charOk ? 1 + .12 * Math.sin(clamp(stateT * 4, 0, 1) * Math.PI) : 1;
-  txt(bots[1] ? 'CHOOSE YOUR CHARACTER' : `${NAME[w]}, CHOOSE YOUR CHARACTER`, 640, 58, 54, LIGHT[w]);
+  if (bots[w]) watching(`${whoIs(w)} ${charOk ? `is ${CHARS[c].n}` : 'is picking...'}`, w); else txt(bots[1] ? 'CHOOSE YOUR CHARACTER' : `${NAME[w]}, CHOOSE YOUR CHARACTER`, 640, 58, 54, LIGHT[w]);
   if (!bots[w]) txt(touch ? 'Tap one to look at it' : hint(w, 'confirm'), 640, 106, touch ? 23 : 18, '#d5dae6', 'center', 600);
   CHARS.forEach((ch, k) => {
     const [x, y, tw, th] = charTile(k), on = k === c;
@@ -1911,7 +1903,7 @@ function drawChar() {
     cx.fillStyle = '#333a51'; rr(680, y - 6, 320, 12, 6); cx.fill();
     if (v > .02) { cx.fillStyle = v > base + .01 ? LIGHT[w] : COL[w]; rr(680, y - 6, Math.max(12, 320 * v), 12, 6); cx.fill(); }
   });
-  if (bots[1]) { // colours
+  if (bots[1] && !bots[w]) { // colours
     cx.fillStyle = 'rgba(18,21,32,.8)'; rr(44, 346, 188, 266, 18); cx.fill(); txt('COLOR', 138, 368, touch ? 22 : 18, '#c4cada', 'center', 700);
     PAINTS.forEach((p, k) => {
       const [x, y, tw, th] = swatch(k), on = k === paint; cx.fillStyle = p[1]; rr(x, y, tw, th, 10); cx.fill();
