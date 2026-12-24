@@ -94,30 +94,26 @@ const on = (set, i, a) => KEYS[i][a].some(k => set.has(k)) || (!i && set.has('t-
 let seats = [{ kb: 0 }, { kb: 1 }], padUsed = false, toast = '', toastT = 0;
 const PAD_FIRST = { fire: ['rt', 'rb'], jump: ['a', 'lb'], block: ['lt', 'b'], slam: ['d', 'x'] }, PAD_NAMES = { a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', lt: 'LT', rt: 'RT', ls: 'L3', rs: 'R3', d: 'Down' };
 const padMap = JSON.parse(JSON.stringify(PAD_FIRST)); { const q = saved('rounds-pad', {}); for (const a in padMap) if (Array.isArray(q[a]) && q[a].length && q[a].every(k => Object.hasOwn(PAD_NAMES, k))) padMap[a] = q[a]; }
-const padName = a => PAD_NAMES[padMap[a][0]], padHelp = () => `Left stick  move      ${prefs.aim ? '' : 'Right stick  aim      '}${padName('fire')}  shoot      ${padName('jump')}  jump      ${padName('block')}  block      ${padName('slam')}  slam`;
+const padName = a => PAD_NAMES[padMap[a][0]], padHelp = () => `Left stick  move      ${padName('fire')}  shoot      ${padName('jump')}  jump      ${padName('block')}  block      ${padName('slam')}  slam`;
 function bindPad(k) {
   const a = binding.pad; if (k === 'go') { binding = null; return; } if (!PAD_NAMES[k]) return;
   const old = padMap[a]; bindMsg = '';
   for (const b in padMap) if (b !== a && padMap[b].includes(k)) { const rest = padMap[b].filter(q => q !== k); padMap[b] = rest.length ? rest : old; if (!rest.length) bindMsg = 'That button was taken, so the two were swapped'; }
   padMap[a] = [k]; save('rounds-pad', padMap); binding = null; sfx.pick();
 }
-// where the right stick points; it stays there when the stick is let go. Until it is used in a fight, the gun aims itself
-const padAim = new Map();
-const stickAim = i => { if (room && i !== room.me) return room.host ? room.members[i].in.aim : undefined; if (bots[i] || prefs.aim) return undefined; return room || bots[1] ? [...padAim.values()].pop() : seats[i] && seats[i].pad !== undefined ? padAim.get(seats[i].pad) : undefined; };
 const padWas = new Map(), padList = () => { try { return [...navigator.getGamepads()].filter(p => p && p.connected && p.buttons.length > 9); } catch { return []; } };
 const anyPad = (set, a) => { for (const k of padWas.keys()) if (set.has(`g${k}-${a}`)) return true; return false; };
 const seatOn = (set, s, a) => !!s && (s.pad === undefined ? on(set, s.kb, a) : set.has(`g${s.pad}-${a}`));
 const local = (set, i, a) => bots[1] ? on(set, i, a) || (!i && anyPad(set, a)) : seatOn(set, seats[i], a);
 function pollPads() {
-  const list = padList(); for (const k of padWas.keys()) if (!list.some(p => p.index === k)) { padWas.delete(k); padAim.delete(k); for (const c of [...down]) if (c.startsWith(`g${k}-`)) down.delete(c); }
+  const list = padList(); for (const k of padWas.keys()) if (!list.some(p => p.index === k)) { padWas.delete(k); for (const c of [...down]) if (c.startsWith(`g${k}-`)) down.delete(c); }
   for (const p of list) {
-    const b = (...n) => n.some(k => p.buttons[k] && (p.buttons[k].pressed || p.buttons[k].value > .35)), [x = 0, y = 0, ax = 0, ay = 0] = p.axes, was = padWas.get(p.index) || null;
+    const b = (...n) => n.some(k => p.buttons[k] && (p.buttons[k].pressed || p.buttons[k].value > .35)), [x = 0, y = 0] = p.axes, was = padWas.get(p.index) || null;
     const now = { l: x < -.4 || b(14), r: x > .4 || b(15), u: y < -.6 || b(12), d: y > .6 || b(13), a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), ls: b(10), rs: b(11), go: b(9) };
     padWas.set(p.index, now); if (!was) continue; // whatever is held while it connects does not count
     const hit = k => now[k] && !was[k]; if (Object.keys(now).some(hit)) { padUsed = true; audio(); }
     const fight = !paused && ['ready', 'play', 'point'].includes(state), walk = !paused && state === 'lobby' && room && !room.panel;
     if (binding && binding.pad) { const k = Object.keys(now).find(hit); if (k) bindPad(k); continue; }
-    if (Math.hypot(ax, ay) > .35 && !prefs.aim) { if (fight) { padAim.delete(p.index); padAim.set(p.index, Math.atan2(ay, ax)); padUsed = true; } } else if (!fight && !paused) padAim.delete(p.index);
     const use = fight ? { left: 'l', right: 'r', jump: padMap.jump.join(' '), slam: padMap.slam.join(' '), fire: padMap.fire.join(' '), block: padMap.block.join(' ') } : walk ? { left: 'l', right: 'r', jump: 'u', slam: 'd' } : paused ? {} : state === 'char' ? { left: 'l', right: 'r', jump: 'u', slam: 'd', fire: 'a' } : state === 'pick' ? { left: 'l', right: 'r', fire: 'a' } : state === 'join' ? { fire: 'a', block: 'b', start: 'go' } : {};
     for (const a of [...ACTS, 'start']) { const c = `g${p.index}-${a}`, by = use[a] ? use[a].split(' ') : []; if (by.some(k => now[k])) { down.add(c); if (by.some(hit)) pressed.add(c); } else down.delete(c); }
     const keys = paused ? { a: 'Space', b: 'Space', y: 'KeyQ', go: 'Escape' } : fight ? { go: 'Escape' } : state === 'char' || state === 'pick' ? { b: 'Escape', go: 'Escape' } : walk ? { a: 'Enter', go: 'Escape' } : state === 'join' ? {} : state === 'over' ? { a: 'Enter', b: 'Escape' } : { l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', a: 'Enter', b: 'Escape' };
@@ -136,7 +132,7 @@ addEventListener('keydown', e => {
   if (e.metaKey || typing(e)) return; // Control is a game key, so only Command shortcuts are left alone
   e.preventDefault();
   if (binding) { if (!e.repeat) bindKey(e.code); return; }
-  if (!e.repeat) { down.add(e.code); pressed.add(e.code); padUsed = false; if (bots[1] || room) padAim.clear(); }
+  if (!e.repeat) { down.add(e.code); pressed.add(e.code); padUsed = false; }
   audio();
 });
 const typing = e => !!e.target && e.target.tagName === 'INPUT';
@@ -547,16 +543,21 @@ function startFight() {
   lastMap = room && room.vote && room.vote.map >= 0 ? room.vote.map : mapBag.pop(); map = MAPS[lastMap]; // a map that won the vote stays for the whole match
   fitPlayers(); go('ready');
 }
-// the third and fourth player start wherever is furthest from everybody else
-function moreSpots(n) {
-  const at = [[map.s[0], map.s[1]], [map.w - map.s[0], map.s[1]]], R = map.pr;
-  const free = map.r.map(q => [q[0] + q[2] / 2, q[1] - R - 2]).filter(([x, y]) => y > R * 3 && !inRect(x, y, R) && !(map.saw || []).some(w => Math.hypot(x - w[0], y - w[1]) < w[2] + R * 3));
-  while (at.length < n && free.length) { const far = q => Math.min(...at.map(a => Math.hypot(a[0] - q[0], a[1] - q[1]))); free.sort((a, b) => far(b) - far(a)); at.push(free.shift()); }
-  return at;
+// where everybody starts, mixed up again for every fight. Two players swap sides at random; three or four get
+// random platforms, but never close together: only about as far apart as this map allows
+let spots = [];
+function mixSpots(n) {
+  const R = map.pr, mix = a => { for (let i = a.length - 1; i > 0; i--) { const k = Math.floor(Math.random() * (i + 1)); [a[i], a[k]] = [a[k], a[i]]; } return a; };
+  const at = [[map.s[0], map.s[1]], [map.w - map.s[0], map.s[1]]]; if (n < 3) return mix(at);
+  const all = at.concat(map.r.flatMap(q => (q[2] > R * 9 ? [.12, .5, .88] : [.5]).map(k => [q[0] + q[2] * k, q[1] - R - 2])).filter(([x, y]) => y > R * 3 && !inRect(x, y, R) && !(map.saw || []).some(w => Math.hypot(x - w[0], y - w[1]) < w[2] + R * 3) && at.every(a => Math.hypot(a[0] - x, a[1] - y) > R * 3)));
+  const gap = a => { let d = 1e9; a.forEach((p, i) => { for (let k = 0; k < i; k++) d = Math.min(d, Math.hypot(p[0] - a[k][0], p[1] - a[k][1])); }); return d; };
+  const tries = Array.from({ length: 150 }, () => { const a = mix([...all]).slice(0, n); return [gap(a), a]; }), best = Math.max(...tries.map(t => t[0]));
+  return tries.find(t => t[0] >= best * .8)[1];
 }
 function fitPlayers() {
   players = players.map(p => mkPlayer(p.i, p.cards, p.ch));
-  if (players.length > 2) { const at = moreSpots(players.length); players.forEach((p, i) => { if (at[i]) [p.x, p.y] = at[i]; }); }
+  if (!guest() || spots.length !== players.length) spots = mixSpots(players.length); // online the host decides
+  players.forEach((p, i) => { if (spots[i]) [p.x, p.y] = spots[i]; p.aim = p.x > map.w / 2 ? Math.PI : 0; });
   for (const p of players) p.dead = gone(p.i);
   // cross large maps a little faster, with shots that can reach
   for (const p of players) { p.s.r = map.pr; p.s.speed *= (map.w / 1600) ** .4; p.s.bspeed *= (map.w / W) ** .5; p.s.bsize *= map.pr / 22; p.s.slamR *= (map.w / 1600) ** .4; }
@@ -793,8 +794,8 @@ function stepPlayer(p, ctl) {
     }
   }
   if (!o.dead) {
-    const hand = stickAim(p.i), mine = Number.isFinite(hand), t = mine ? hand : aimAt(p, o) + (bots[p.i] ? bots[p.i].err : 0); let da = t - p.aim;
-    da = Math.atan2(Math.sin(da), Math.cos(da)); p.aim += da * Math.min(1, (mine ? 45 : 22) * DT);
+    let da = aimAt(p, o) + (bots[p.i] ? bots[p.i].err : 0) - p.aim; // every gun aims itself, on controllers too
+    da = Math.atan2(Math.sin(da), Math.cos(da)); p.aim += da * Math.min(1, 22 * DT);
   }
   stepLegs(p);
 }
@@ -1206,28 +1207,27 @@ function drawSettings() {
 }
 // the controller has a screen of its own; every controller uses the same buttons
 let padSel = 0;
-const PAD_ROWS = [['fire', 'SHOOT'], ['jump', 'JUMP'], ['block', 'BLOCK'], ['slam', 'SLAM']], padRow = r => r === 6 ? [565, 640, 150, 50] : [660, 168 + r * 74, 320, 58];
+const PAD_ROWS = [['fire', 'SHOOT'], ['jump', 'JUMP'], ['block', 'BLOCK'], ['slam', 'SLAM']], padRow = r => r === 5 ? [565, 640, 150, 50] : [660, 160 + r * 88, 320, 62];
 function stepPad() {
   if (binding) { if (click) { binding = null; click = null; } return; }
   const any = (...k) => k.some(c => pressed.has(c)), was = padSel; let hit = any('Space', 'Enter');
   if (any('Escape')) { sfx.move(); return go('settings'); }
-  if (any('KeyS', 'ArrowDown')) padSel = Math.min(6, padSel + 1); if (any('KeyW', 'ArrowUp')) padSel = Math.max(0, padSel - 1);
-  for (let k = 0; k < 7; k++) if (inside(click, padRow(k))) { padSel = k; hit = true; } else if (mouse !== rowMouse && inside(mouse, padRow(k))) padSel = k;
+  if (any('KeyS', 'ArrowDown')) padSel = Math.min(5, padSel + 1); if (any('KeyW', 'ArrowUp')) padSel = Math.max(0, padSel - 1);
+  for (let k = 0; k < 6; k++) if (inside(click, padRow(k))) { padSel = k; hit = true; } else if (mouse !== rowMouse && inside(mouse, padRow(k))) padSel = k;
   rowMouse = mouse; if (padSel !== was) sfx.move(); if (!hit) return; sfx.pick(); bindMsg = '';
-  if (padSel === 6) return go('settings');
-  if (padSel === 5) { Object.assign(padMap, JSON.parse(JSON.stringify(PAD_FIRST))); prefs.aim = 0; save('rounds-pad', padMap); save('rounds-prefs', prefs); bindMsg = 'The buttons are back to how they were'; }
-  else if (padSel === 4) { prefs.aim = prefs.aim ? 0 : 1; save('rounds-prefs', prefs); }
+  if (padSel === 5) return go('settings');
+  if (padSel === 4) { Object.assign(padMap, JSON.parse(JSON.stringify(PAD_FIRST))); save('rounds-pad', padMap); bindMsg = 'The buttons are back to how they were'; }
   else if (!padWas.size) bindMsg = 'Connect a controller first, then press any button on it';
   else binding = { pad: PAD_ROWS[padSel][0] };
 }
 function drawPad() {
   txt('CONTROLLER', 640, 58, 68, '#fff'); cx.fillStyle = 'rgba(18,21,32,.86)'; rr(240, 112, 800, 502, 18); cx.fill(); cx.lineWidth = 3; cx.strokeStyle = padWas.size ? '#45cf6b' : '#59627f'; cx.stroke();
   txt(padWas.size ? `${padWas.size} connected      Move and choose with the left stick` : 'No controller yet. Connect one and press any button on it', 640, 140, 18, padWas.size ? '#93efa3' : '#aab2c6', 'center', 600);
-  [...PAD_ROWS.map(([a, s]) => [s, padMap[a].map(k => PAD_NAMES[k]).join('  or  '), a]), ['AIM', prefs.aim ? 'AUTOMATIC' : 'RIGHT STICK'], ['ALL BUTTONS', 'RESET']].forEach(([s, v, a], r) => {
-    const b = padRow(r), wait = a && binding && binding.pad === a; txt(s, 300, b[1] + 30, 24, '#dbe0ec', 'left', 800); panel(b, wait || padSel === r, wait ? '#ffe35a' : '#fff'); txt(wait ? 'PRESS A BUTTON' : v, b[0] + 160, b[1] + 31, 24, wait ? '#ffe35a' : r === 5 ? '#ffb0b4' : '#fff', 'center', 900, 296);
+  [...PAD_ROWS.map(([a, s]) => [s, padMap[a].map(k => PAD_NAMES[k]).join('  or  '), a]), ['ALL BUTTONS', 'RESET']].forEach(([s, v, a], r) => {
+    const b = padRow(r), wait = a && binding && binding.pad === a; txt(s, 300, b[1] + 30, 24, '#dbe0ec', 'left', 800); panel(b, wait || padSel === r, wait ? '#ffe35a' : '#fff'); txt(wait ? 'PRESS A BUTTON' : v, b[0] + 160, b[1] + 31, 24, wait ? '#ffe35a' : r === 4 ? '#ffb0b4' : '#fff', 'center', 900, 296);
   });
-  txt(binding ? 'Press the button you want, or the Menu button to cancel' : bindMsg || (prefs.aim ? 'The gun points at the nearest enemy by itself' : 'The gun aims itself until you touch the right stick'), 640, 627, 16, binding || bindMsg ? '#ffe35a' : '#aab2c6', 'center', 600);
-  choice('BACK', padRow(6), padSel === 6);
+  txt(binding ? 'Press the button you want, or the Menu button to cancel' : bindMsg || 'The gun always points at the nearest enemy by itself', 640, 627, 16, binding || bindMsg ? '#ffe35a' : '#aab2c6', 'center', 600);
+  choice('BACK', padRow(5), padSel === 5);
 }
 
 /* ---------- drawing ---------- */
@@ -2186,7 +2186,7 @@ function hostHears(l, m) {
   } else if (m.t === 'mv') { q.tx = clamp(num(m.x), FLOOR[0], FLOOR[1]); q.ty = clamp(num(m.y), FLOOR[2], FLOOR[3]); q.f = m.d < 0 ? -1 : 1; q.busy = whole(m.b, 3) ? m.b : 0; }
   else if (m.t === 'chat') { const s = String(m.text).trim().slice(0, 100), now = performance.now(); if (s && now - (q.said || -1e4) > 300) { q.said = now; note(s, q); } }
   else if (m.t === 'in') {
-    const n = q.in; if (!(m.s > n.seq) || !Array.isArray(m.c)) return; n.seq = m.s; n.steps = 0; n.aim = Number.isFinite(m.a) ? m.a : undefined;
+    const n = q.in; if (!(m.s > n.seq) || !Array.isArray(m.c)) return; n.seq = m.s; n.steps = 0;
     ACTS.forEach((a, k) => { n.hold[a] = !!(m.h >> k & 1); if (m.c[k] > (n.c[k] || 0)) n.tap[a] = true; n.c[k] = m.c[k]; });
   } else if (m.t === 'v') { if (m.e === room.epoch && state === 'vote') castVote(i, m.k); }
   else if ((m.t === 'sel' || m.t === 'take') && m.e === room.epoch && state === 'pick' && picks[0] === i && picked < 0 && whole(m.k, hand.length)) { sel = m.k; room.dirty = true; if (m.t === 'take') takeCard(i); }
@@ -2263,7 +2263,7 @@ function drawVote() {
 // the state of the match, sent whenever something changes
 function pushMatch() {
   room.dirty = false; room.sent = sel * 10 + picked;
-  tellAll({ t: 'g', o: room.told = (room.told || 0) + 1, e: room.epoch, st: state, q: +stateT.toFixed(3), pts, rounds, pw: pointWinner, rw: roundWon, picks, hand, lv: handLv, sel, picked, map: MAPS.indexOf(map), v: room.vote, cards: players.map(p => p.cards) });
+  tellAll({ t: 'g', o: room.told = (room.told || 0) + 1, e: room.epoch, st: state, q: +stateT.toFixed(3), pts, rounds, pw: pointWinner, rw: roundWon, picks, hand, lv: handLv, sel, picked, map: MAPS.indexOf(map), at: spots, v: room.vote, cards: players.map(p => p.cards) });
 }
 const FLAGS = p => (p.dead ? 1 : 0) | (p.ground > 0 ? 2 : 0) | (p.flash > 0 ? 4 : 0) | (p.slam !== null ? 8 : 0);
 const f2 = v => Math.round(v * 100) / 100;
@@ -2306,7 +2306,7 @@ function hearMatch(m) {
   const fresh = m.e !== room.epoch, newFight = fresh && m.st === 'ready', newHand = fresh && m.st === 'pick', newVote = fresh && m.st === 'vote'; if (newVote) room.vote = null; room.epoch = m.e;
   [pts, rounds, pointWinner, roundWon, picks] = [m.pts, m.rounds, m.pw, m.rw, m.picks]; map = MAPS[m.map];
   if (newFight || players.length !== m.cards.length) players = m.cards.map((c, i) => mkPlayer(i, c, room.members[i].ch)); else players.forEach((p, i) => { p.cards = m.cards[i]; });
-  if (newFight) { fitPlayers(); sync = newSync(); }
+  if (newFight) { spots = Array.isArray(m.at) && m.at.length === players.length && m.at.every(q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite)) ? m.at : []; fitPlayers(); sync = newSync(); }
   if (fresh) { go(m.st); paused = false; if (m.st === 'over') sfx.win(); if (m.st === 'point') slow = .25; if (m.st === 'play') sync = sync || newSync(); }
   const mine = m.picks[0] === room.me, took = m.picked >= 0 && (picked < 0 || newHand);
   if (newHand) { chooser = null; pickBg++; lastMouse = mouse; picked = -1; }
@@ -2354,11 +2354,11 @@ function stepGuest() {
   if (state === 'point') slow = Math.min(1, slow + DT * .7);
   const p = players[room.me], s = sync, l = net.links.get('h'); let hold = 0, tap = false;
   ACTS.forEach((a, k) => { if (own(down, a)) hold |= 1 << k; if (own(pressed, a)) { s.count[k]++; tap = true; } });
-  s.step++; s.sent += DT; const aim = stickAim(room.me) ?? null, turned = aim !== s.aim && s.sent > .03;
-  if (tap || turned || hold !== s.hold || s.sent > (l && l.ok ? .05 : .15)) {
+  s.step++; s.sent += DT;
+  if (tap || hold !== s.hold || s.sent > (l && l.ok ? .05 : .15)) {
     if (tap || hold !== s.hold) s.acts = s.seq + 1;
-    s.hold = hold; s.aim = aim; s.sent = 0; s.seq++; s.at.set(s.seq, s.step); if (s.at.size > 150) s.at.delete(s.at.keys().next().value);
-    tellHost({ t: 'in', s: s.seq, h: hold, c: s.count, a: aim === null ? null : f2(aim) }, true);
+    s.hold = hold; s.sent = 0; s.seq++; s.at.set(s.seq, s.step); if (s.at.size > 150) s.at.delete(s.at.keys().next().value);
+    tellHost({ t: 'in', s: s.seq, h: hold, c: s.count }, true);
   }
   if (!p.dead) {
     stepPlayer(p, state === 'play' || (state === 'point' && stateT < 1));
